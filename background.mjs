@@ -20,11 +20,11 @@ async function inspect(tabId, includeLinks = false) {
 async function catalogue() {
   const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   const origin = portalOrigin(active?.url);
-  if (!origin) return { notice: 'Open your CodeTantra portal and sign in.', entries: [] };
+  if (!origin) return { notice: 'Open your Exam CT portal and sign in.', entries: [] };
 
   const current = await inspect(active.id, true);
-  if (current?.login) return { notice: 'Sign in to CodeTantra, then open your results.', entries: [] };
-  if (!current) return { notice: 'Reload this CodeTantra page and try again.', entries: [] };
+  if (current?.login) return { notice: 'Sign in to Exam CT, then open your results.', entries: [] };
+  if (!current) return { notice: 'Reload this Exam CT page and try again.', entries: [] };
 
   const entries = new Map();
   for (const candidate of current.links) {
@@ -167,6 +167,6 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return false;
   }
 
-  task.then(respond, () => respond({ error: 'Could not read CodeTantra. Reload your results and try again.' }));
+  task.then(respond, () => respond({ error: 'Could not read Exam CT. Reload your results and try again.' }));
   return true;
 });

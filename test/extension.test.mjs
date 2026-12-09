@@ -51,7 +51,7 @@ test('honors a same-site PDF explicitly linked in the Answer Script viewer', () 
 test('makes distinct download filenames without including the identity in the review heading', () => {
   const title = examTitle('CS 101/Computer Science/Term I/CS 101 Midterm [#101] Student [STUDENT01] - student@example.test', '101');
   assert.equal(title, 'CS 101 Midterm');
-  assert.equal(pdfFilename(title, '101'), 'CodeTantra Answer Scripts/101 - CS 101 Midterm - Answer Script.pdf');
+  assert.equal(pdfFilename(title, '101'), 'Exam CT Answer Scripts/101 - CS 101 Midterm - Answer Script.pdf');
   assert.equal(pdfFilename('../../Other\\folder', '103').split('/').length, 2);
 });
 

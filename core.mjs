@@ -77,5 +77,5 @@ export function pdfFilename(title, id) {
     .replace(/[^\p{L}\p{N} _().-]+/gu, ' ')
     .replace(/\s+/g, ' ').replace(/^[.\s]+|[.\s]+$/g, '');
   const shortened = [...name].slice(0, 48).join('').trim();
-  return `CodeTantra Answer Scripts/${id} - ${shortened || 'Test'} - Answer Script.pdf`;
+  return `Exam CT Answer Scripts/${id} - ${shortened || 'Test'} - Answer Script.pdf`;
 }

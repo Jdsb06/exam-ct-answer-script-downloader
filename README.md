@@ -1,8 +1,8 @@
-# CodeTantra Answer Scripts
+# Exam CT Answer Script Downloader
 
-Download original scanned answer booklets from CodeTantra. Open a result, choose the papers you want, and save their PDFs together.
+Download original scanned answer booklets from Exam CT, your institution’s CodeTantra exam portal. Open a result, choose the papers you want, and save their PDFs together.
 
-**[Download the extension ZIP](https://github.com/Jdsb06/download-answer-script/releases/latest/download/codetantra-answer-scripts.zip)** · [Release notes](https://github.com/Jdsb06/download-answer-script/releases/latest)
+**[Download the extension ZIP](https://github.com/Jdsb06/exam-ct-answer-script-downloader/releases/latest/download/exam-ct-answer-script-downloader.zip)** · [Release notes](https://github.com/Jdsb06/exam-ct-answer-script-downloader/releases/latest)
 
 ## Install
 
@@ -14,12 +14,12 @@ Use Chrome or Edge based on Chromium 126 or newer. The extension is distributed 
    | --- | --- | --- |
    | Windows | In File Explorer, right-click the ZIP and choose **Extract All**. | Chrome or Edge |
    | macOS | In Finder, double-click the ZIP. The extracted folder appears beside it. | Chrome or Edge |
-   | Linux | Right-click the ZIP in your file manager and choose **Extract Here** or **Extract To**. You can also use `unzip codetantra-answer-scripts.zip`. | Chrome or Edge |
+   | Linux | Right-click the ZIP in your file manager and choose **Extract Here** or **Extract To**. You can also use `unzip exam-ct-answer-script-downloader.zip`. | Chrome or Edge |
    | ChromeOS | In the Files app, right-click the ZIP and choose **Extract all**. | Desktop Chrome where **Load unpacked** is available |
 
 2. In your browser's address bar, open `chrome://extensions` in Chrome or `edge://extensions` in Edge.
 3. Enable **Developer mode** on that page. Choose **Load unpacked**, then select the extracted folder containing `manifest.json`. If the extract created a folder inside another folder, choose the inner folder.
-4. Open the browser's **Extensions** menu and pin **CodeTantra Answer Scripts** to the toolbar for quick access.
+4. Open the browser's **Extensions** menu and pin **Exam CT Answer Script Downloader** to the toolbar for quick access.
 
 School and work policies can make **Load unpacked** unavailable. The ZIP is for desktop Chromium browsers. Android, iPhone, iPad, Firefox, and Safari have no supported installation path for this release.
 
@@ -27,12 +27,12 @@ School and work policies can make **Load unpacked** unavailable. The ZIP is for 
 
 ## Download your scripts
 
-1. Sign in to your institution's CodeTantra portal in the browser where you installed the extension.
+1. Sign in to your institution's Exam CT portal in the browser where you installed the extension.
 2. Open the **My Results** review for a completed paper and let its **Answer Script** viewer load. For a batch, open a results list with review links or open the individual paper reviews in tabs on the same portal.
-3. Click **CodeTantra Answer Scripts**. The current paper is selected by default. Choose any papers you want or click **Select all**.
+3. Click **Exam CT Answer Script Downloader**. The current paper is selected by default. Choose any papers you want or click **Select all**.
 4. Use **Check availability** to see which papers have a PDF, or click **Download selected** to start saving the chosen scripts.
 
-The browser saves PDFs in **CodeTantra Answer Scripts** under its configured Downloads folder. Filenames include the test number and title. To find the files, open `chrome://downloads` or `edge://downloads` and choose **Show in folder**.
+The browser saves PDFs in **Exam CT Answer Scripts** under its configured Downloads folder. Filenames include the test number and title. To find the files, open `chrome://downloads` or `edge://downloads` and choose **Show in folder**.
 
 ## Troubleshooting
 
@@ -49,7 +49,7 @@ The extension supports the `*.codetantra.com` **My Results** review format and t
 ## Update or remove
 
 - **Update.** Download and extract the latest ZIP. Replace the contents of the existing extension folder with the new files, then click **Reload** on the browser's Extensions page. If you moved the folder, load the new location using **Load unpacked**.
-- **Remove.** On the browser's Extensions page, click **Remove** on **CodeTantra Answer Scripts**.
+- **Remove.** On the browser's Extensions page, click **Remove** on **Exam CT Answer Script Downloader**.
 
 ## How it works
 

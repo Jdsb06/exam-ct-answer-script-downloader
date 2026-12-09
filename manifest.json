@@ -1,17 +1,22 @@
 {
   "manifest_version": 3,
-  "name": "CodeTantra Answer Scripts",
-  "version": "1.0.0",
-  "description": "Choose released CodeTantra answer scripts and save the original PDFs.",
+  "name": "Exam CT Answer Script Downloader",
+  "version": "1.0.1",
+  "description": "Choose released Exam CT answer scripts and save the original PDFs from CodeTantra.",
   "minimum_chrome_version": "126",
-  "permissions": ["downloads", "scripting"],
-  "host_permissions": ["https://*.codetantra.com/*"],
+  "permissions": [
+    "downloads",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://*.codetantra.com/*"
+  ],
   "background": {
     "service_worker": "background.mjs",
     "type": "module"
   },
   "action": {
-    "default_title": "CodeTantra Answer Scripts",
+    "default_title": "Exam CT Answer Script Downloader",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/16.png",

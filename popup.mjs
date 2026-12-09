@@ -14,7 +14,7 @@ const labels = {
   missing: 'The viewer did not expose a PDF',
   expired: 'PDF link expired. Try again.',
   ambiguous: 'More than one possible PDF',
-  signIn: 'Sign in to CodeTantra again',
+  signIn: 'Sign in to Exam CT again',
   timeout: 'Review did not load. Try again.',
   failed: 'Could not open or download. Try again.',
   queued: 'Downloading…',
@@ -82,7 +82,7 @@ function render() {
 async function loadCatalogue() {
   busy = true;
   updateControls();
-  statusText.textContent = 'Looking for your CodeTantra results…';
+  statusText.textContent = 'Looking for your Exam CT results…';
   try {
     const response = await chrome.runtime.sendMessage({ action: 'catalogue' });
     if (response.error) throw new Error(response.error);
