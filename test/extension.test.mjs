@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { examTitle, pdfFilename, portalOrigin, reviewLink, scanSource } from '../core.mjs';
+
+const origin = 'https://campus-exams.codetantra.com';
+const review = id => `${origin}/secure/tests/mr.jsp?tsi=${id}`;
+const archive = 'https://ct-public-bucket.s3.ap-south-1.amazonaws.com';
+const path = id => `/dmi/t-off/123/${id}/student-reference/booklet.pdf`;
+const unsigned = id => archive + path(id);
+const sign = (url, timestamp, expires = 3600) => {
+  const date = new Date(timestamp).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  return `${url}?X-Amz-Date=${date}&X-Amz-Expires=${expires}&X-Amz-Signature=fixture-only`;
+};
+const viewer = (loadedPdfs = [], viewerPdfs = []) => ({ viewer: true, loadedPdfs, viewerPdfs });
+
+test('normalizes result links and refuses non-review, foreign portal and lookalike URLs', () => {
+  assert.deepEqual(reviewLink(`${review(101)}&context=listing#answer`, origin), { id: '101', url: review(101) });
+  assert.equal(reviewLink(`${origin}/secure/tests/take.jsp?tsi=101`, origin), null);
+  assert.equal(reviewLink('https://different.codetantra.com/secure/tests/mr.jsp?tsi=101', origin), null);
+  assert.equal(portalOrigin('https://codetantra.com.example.org/'), null);
+  assert.equal(portalOrigin('https://anyone@campus-exams.codetantra.com/'), null);
+});
+
+test('detects the original loaded scan and ignores unrelated and wrong-paper PDFs', () => {
+  const found = scanSource(viewer([
+    `${origin}/secure/tests/answer-key.pdf`,
+    unsigned(102),
+    `https://example.org${path(101)}`,
+    unsigned(101)
+  ]), origin, '101');
+  assert.deepEqual(found, { status: 'ready', url: unsigned(101) });
+  assert.deepEqual(scanSource({ ...viewer([unsigned(101)]), viewer: false }, origin, '101'), { status: 'unavailable' });
+  assert.deepEqual(scanSource(viewer([unsigned(102)]), origin, '101'), { status: 'missing' });
+});
+
+test('uses the freshest signature for the same scan and rejects expired or ambiguous links', () => {
+  const now = Date.UTC(2030, 0, 1, 12);
+  const old = sign(unsigned(101), now - 3_700_000);
+  const fresh = sign(unsigned(101), now - 30_000);
+  assert.equal(scanSource(viewer([old]), origin, '101', now).status, 'expired');
+  assert.equal(scanSource(viewer([fresh, old]), origin, '101', now).url, fresh);
+  assert.equal(scanSource(viewer([fresh, unsigned(101).replace('booklet.pdf', 'another.pdf')]), origin, '101', now).status, 'ambiguous');
+});
+
+test('honors a same-site PDF explicitly linked in the Answer Script viewer', () => {
+  const exact = `${origin}/authorized/booklet.pdf`;
+  assert.equal(scanSource(viewer([unsigned(101)], [exact]), origin, '101').url, exact);
+  assert.equal(scanSource(viewer([], [`https://example.org/booklet.pdf`]), origin, '101').status, 'missing');
+});
+
+test('makes distinct download filenames without including the identity in the review heading', () => {
+  const title = examTitle('CS 101/Computer Science/Term I/CS 101 Midterm [#101] Student [STUDENT01] - student@example.test', '101');
+  assert.equal(title, 'CS 101 Midterm');
+  assert.equal(pdfFilename(title, '101'), 'CodeTantra Answer Scripts/101 - CS 101 Midterm - Answer Script.pdf');
+  assert.equal(pdfFilename('../../Other\\folder', '103').split('/').length, 2);
+});
+
+test('checks a result list and downloads only the selected papers, refreshing stale scan links', async () => {
+  const now = Date.now();
+  const discoveries = [];
+  const removed = [];
+  const downloads = [];
+  const makePage = (id, url) => ({
+    url: review(id), results: true, heading: `Course/Exam ${id} [#${id}] Student`,
+    ...viewer([url]), pageCount: 16, links: []
+  });
+  const tabs = new Map([
+    [1, { id: 1, windowId: 1, url: `${origin}/secure/home.jsp` }],
+    [2, { id: 2, windowId: 1, url: review(101) }]
+  ]);
+  const pages = new Map([
+    [1, {
+      links: [
+        { url: review(101), title: 'Exam 101' },
+        { url: review(102), title: 'Exam 102' },
+        { url: `${origin}/secure/tests/take.jsp?tsi=999`, title: 'Start' }
+      ]
+    }],
+    [2, makePage(101, sign(unsigned(101), now - 4_000_000))]
+  ]);
+  let listener;
+  globalThis.chrome = {
+    runtime: {
+      getURL: value => `chrome-extension://fixture/${value}`,
+      onMessage: { addListener: fn => { listener = fn; } }
+    },
+    scripting: {
+      executeScript: async ({ target }) => [{ result: pages.get(target.tabId) }]
+    },
+    tabs: {
+      query: async options => options.active ? [tabs.get(1)] : [...tabs.values()],
+      create: async ({ url, active }) => {
+        assert.equal(active, false);
+        discoveries.push(url);
+        const id = reviewLink(url, origin).id;
+        const tab = { id: 20 + discoveries.length, url, status: 'complete' };
+        tabs.set(tab.id, tab);
+        pages.set(tab.id, makePage(id, sign(unsigned(id), now)));
+        return tab;
+      },
+      get: async id => tabs.get(id),
+      remove: async id => { removed.push(id); tabs.delete(id); pages.delete(id); }
+    },
+    downloads: {
+      download: async info => { downloads.push(info); return downloads.length; }
+    }
+  };
+
+  try {
+    await import('../background.mjs');
+    const sender = { url: 'chrome-extension://fixture/popup.html' };
+    const send = message => new Promise(resolve => listener(message, sender, resolve));
+    const catalog = await send({ action: 'catalogue' });
+    assert.deepEqual(catalog.entries.map(item => item.id), ['101', '102']);
+    assert.ok(catalog.entries.every(item => !('url' in item)));
+    const checked = await send({ action: 'check', ids: ['101'] });
+    assert.equal(checked.results[0].status, 'ready');
+    assert.equal(downloads.length, 0);
+    const result = await send({ action: 'download', ids: ['101', '101', '999'] });
+    assert.equal(result.missing, 1);
+    assert.deepEqual(result.results.map(item => item.status), ['queued']);
+    assert.equal(downloads.length, 1);
+    assert.equal(downloads[0].url, sign(unsigned(101), now));
+    assert.equal(downloads[0].conflictAction, 'uniquify');
+    assert.deepEqual(discoveries, [review(101), review(101)]);
+    assert.equal(removed.length, 2);
+    assert.equal(listener({ action: 'download', ids: ['102'] }, { url: origin }, () => {}), false);
+  } finally {
+    delete globalThis.chrome;
+  }
+});

@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "CodeTantra Answer Scripts",
+  "version": "1.0.0",
+  "description": "Choose released CodeTantra answer scripts and save the original PDFs.",
+  "minimum_chrome_version": "126",
+  "permissions": ["downloads", "scripting"],
+  "host_permissions": ["https://*.codetantra.com/*"],
+  "background": {
+    "service_worker": "background.mjs",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "CodeTantra Answer Scripts",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  }
+}

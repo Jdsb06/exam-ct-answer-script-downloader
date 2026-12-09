@@ -1,0 +1,168 @@
+const statusText = document.querySelector('#status');
+const picker = document.querySelector('#picker');
+const list = document.querySelector('#papers');
+const selectAll = document.querySelector('#all');
+const count = document.querySelector('#count');
+const refresh = document.querySelector('#refresh');
+const check = document.querySelector('#check');
+const download = document.querySelector('#download');
+
+const labels = {
+  listed: 'Result listed',
+  ready: 'PDF available',
+  unavailable: 'No released script',
+  missing: 'The viewer did not expose a PDF',
+  expired: 'PDF link expired. Try again.',
+  ambiguous: 'More than one possible PDF',
+  signIn: 'Sign in to CodeTantra again',
+  timeout: 'Review did not load. Try again.',
+  failed: 'Could not open or download. Try again.',
+  queued: 'Downloading…',
+  complete: 'Downloaded',
+  interrupted: 'Download interrupted. Try again.'
+};
+
+let entries = [];
+let busy = false;
+const selected = new Set();
+const rows = new Map();
+
+function updateControls() {
+  picker.hidden = entries.length === 0;
+  const available = entries.filter(entry => entry.status !== 'queued');
+  selectAll.checked = available.length > 0 && selected.size === available.length;
+  selectAll.indeterminate = selected.size > 0 && selected.size < available.length;
+  selectAll.disabled = busy || available.length === 0;
+  refresh.disabled = busy;
+  check.disabled = busy || selected.size === 0;
+  download.disabled = busy || selected.size === 0;
+  count.textContent = `${selected.size} of ${entries.length} selected`;
+  for (const entry of entries) {
+    const input = rows.get(entry.id)?.input;
+    if (!input) continue;
+    input.checked = selected.has(entry.id);
+    input.disabled = busy || entry.status === 'queued';
+  }
+}
+
+function updateRow(entry) {
+  const row = rows.get(entry.id);
+  row.name.textContent = entry.title;
+  const pages = entry.pageCount ? `${entry.pageCount} ${entry.pageCount === 1 ? 'page' : 'pages'}` : '';
+  row.meta.textContent = [`#${entry.id}`, pages, labels[entry.status]].filter(Boolean).join(' · ');
+}
+
+function render() {
+  list.replaceChildren();
+  rows.clear();
+  for (const entry of entries) {
+    const item = document.createElement('li');
+    const label = document.createElement('label');
+    label.className = 'paper';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    const span = document.createElement('span');
+    const name = document.createElement('strong');
+    const meta = document.createElement('small');
+    span.append(name, meta);
+    label.append(input, span);
+    item.append(label);
+    list.append(item);
+    rows.set(entry.id, { input, name, meta });
+    input.addEventListener('change', () => {
+      if (input.checked) selected.add(entry.id);
+      else selected.delete(entry.id);
+      updateControls();
+    });
+    updateRow(entry);
+  }
+  updateControls();
+}
+
+async function loadCatalogue() {
+  busy = true;
+  updateControls();
+  statusText.textContent = 'Looking for your CodeTantra results…';
+  try {
+    const response = await chrome.runtime.sendMessage({ action: 'catalogue' });
+    if (response.error) throw new Error(response.error);
+    const priorSelection = new Set(selected);
+    const initial = entries.length === 0;
+    entries = response.entries;
+    selected.clear();
+    for (const entry of entries) {
+      if (priorSelection.has(entry.id) || (initial && entry.current)) selected.add(entry.id);
+    }
+    render();
+    statusText.textContent = response.notice || 'Choose the papers you want to save.';
+  } catch (error) {
+    statusText.textContent = error.message;
+  } finally {
+    busy = false;
+    updateControls();
+  }
+}
+
+function setDownloadState(entry, state) {
+  if (state !== 'complete' && state !== 'interrupted') return;
+  entry.status = state;
+  updateRow(entry);
+  updateControls();
+}
+
+async function run(action) {
+  busy = true;
+  updateControls();
+  statusText.textContent = action === 'download' ? 'Preparing selected downloads…' : 'Checking the selected results…';
+  try {
+    const response = await chrome.runtime.sendMessage({ action, ids: [...selected] });
+    if (response.error) throw new Error(response.error);
+
+    const byId = new Map(response.results.map(result => [result.id, result]));
+    for (const entry of entries) {
+      const result = byId.get(entry.id);
+      if (!result) continue;
+      entry.title = result.title || entry.title;
+      entry.pageCount = result.pageCount || entry.pageCount;
+      entry.status = result.status;
+      entry.downloadId = result.downloadId;
+      if (result.status === 'queued') selected.delete(entry.id);
+      updateRow(entry);
+    }
+
+    const success = response.results.filter(result => result.status === (action === 'download' ? 'queued' : 'ready')).length;
+    const failed = response.results.length - success + response.missing;
+    const summary = action === 'download'
+      ? `${success} ${success === 1 ? 'download' : 'downloads'} started`
+      : `${success} ${success === 1 ? 'PDF' : 'PDFs'} available`;
+    statusText.textContent = failed ? `${summary}. See the paper list for details.` : `${summary}.`;
+
+    await Promise.all(entries.filter(entry => entry.status === 'queued').map(async entry => {
+      const [item] = await chrome.downloads.search({ id: entry.downloadId });
+      setDownloadState(entry, item?.state);
+    }));
+  } catch (error) {
+    statusText.textContent = error.message;
+  } finally {
+    busy = false;
+    updateControls();
+  }
+}
+
+selectAll.addEventListener('change', () => {
+  selected.clear();
+  if (selectAll.checked) {
+    for (const entry of entries) {
+      if (entry.status !== 'queued') selected.add(entry.id);
+    }
+  }
+  updateControls();
+});
+check.addEventListener('click', () => run('check'));
+download.addEventListener('click', () => run('download'));
+refresh.addEventListener('click', loadCatalogue);
+chrome.downloads.onChanged.addListener(change => {
+  const entry = entries.find(paper => paper.downloadId === change.id);
+  if (entry) setDownloadState(entry, change.state?.current);
+});
+loadCatalogue();

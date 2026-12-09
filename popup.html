@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CodeTantra Answer Scripts</title>
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="icons/48.png" alt="" width="35" height="35">
+      <h1>Answer scripts</h1>
+      <button id="refresh" type="button" class="quiet">Refresh</button>
+    </header>
+    <p id="status" role="status" aria-live="polite">Looking for your CodeTantra results…</p>
+    <section id="picker" aria-label="Choose answer scripts" hidden>
+      <div class="list-actions">
+        <label><input id="all" type="checkbox"> Select all</label>
+        <span id="count"></span>
+      </div>
+      <ul id="papers"></ul>
+      <footer>
+        <button id="check" type="button" class="quiet">Check availability</button>
+        <button id="download" type="button" class="primary">Download selected</button>
+      </footer>
+    </section>
+  </main>
+</body>
+</html>

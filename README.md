@@ -1,0 +1,62 @@
+# CodeTantra Answer Scripts
+
+Download original scanned answer booklets from CodeTantra. Open a result, choose the papers you want, and save their PDFs together.
+
+**[Download the extension ZIP](https://github.com/Jdsb06/download-answer-script/releases/latest/download/codetantra-answer-scripts.zip)** · [Release notes](https://github.com/Jdsb06/download-answer-script/releases/latest)
+
+## Install
+
+Use Chrome or Edge based on Chromium 126 or newer. The extension is distributed as a ZIP on GitHub. You can install it without Git, Node.js, or a GitHub account.
+
+1. Download the ZIP and extract it to a folder you can keep.
+
+   | Operating system | How to extract the ZIP | Browser |
+   | --- | --- | --- |
+   | Windows | In File Explorer, right-click the ZIP and choose **Extract All**. | Chrome or Edge |
+   | macOS | In Finder, double-click the ZIP. The extracted folder appears beside it. | Chrome or Edge |
+   | Linux | Right-click the ZIP in your file manager and choose **Extract Here** or **Extract To**. You can also use `unzip codetantra-answer-scripts.zip`. | Chrome or Edge |
+   | ChromeOS | In the Files app, right-click the ZIP and choose **Extract all**. | Desktop Chrome where **Load unpacked** is available |
+
+2. In your browser's address bar, open `chrome://extensions` in Chrome or `edge://extensions` in Edge.
+3. Enable **Developer mode** on that page. Choose **Load unpacked**, then select the extracted folder containing `manifest.json`. If the extract created a folder inside another folder, choose the inner folder.
+4. Open the browser's **Extensions** menu and pin **CodeTantra Answer Scripts** to the toolbar for quick access.
+
+School and work policies can make **Load unpacked** unavailable. The ZIP is for desktop Chromium browsers. Android, iPhone, iPad, Firefox, and Safari have no supported installation path for this release.
+
+[Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) · [Edge installation guide](https://learn.microsoft.com/microsoft-edge/extensions-chromium/getting-started/extension-sideloading)
+
+## Download your scripts
+
+1. Sign in to your institution's CodeTantra portal in the browser where you installed the extension.
+2. Open the **My Results** review for a completed paper and let its **Answer Script** viewer load. For a batch, open a results list with review links or open the individual paper reviews in tabs on the same portal.
+3. Click **CodeTantra Answer Scripts**. The current paper is selected by default. Choose any papers you want or click **Select all**.
+4. Use **Check availability** to see which papers have a PDF, or click **Download selected** to start saving the chosen scripts.
+
+The browser saves PDFs in **CodeTantra Answer Scripts** under its configured Downloads folder. Filenames include the test number and title. To find the files, open `chrome://downloads` or `edge://downloads` and choose **Show in folder**.
+
+## Troubleshooting
+
+| What you see | What to try |
+| --- | --- |
+| A paper is missing from the list | Open that paper's review directly on CodeTantra, wait for its scan to display, then click **Refresh** in the extension. Repeat for any results behind pagination or review buttons that do not expose a link. |
+| **Result listed** | The review is visible. Click **Check availability** to see whether CodeTantra has released the scan. |
+| **No released script** | Open the review and look for an **Answer Script** section. Only papers whose scans your institution has released can be downloaded. |
+| **Sign in** or **PDF link expired** | Sign back in on the same portal, open the review, then refresh the extension and retry. |
+| A download never completes | Check the browser's Downloads page for an interruption or save prompt. Try downloading that paper on its own. |
+
+The extension supports the `*.codetantra.com` **My Results** review format and the scan storage used by the IIIT Bangalore exam portal. Institutions using a different viewer or storage layout may need an update. When reporting a bug, share your browser and operating system, the portal hostname, and the error message. Keep answer scripts, signed download URLs, and account details private.
+
+## Update or remove
+
+- **Update.** Download and extract the latest ZIP. Replace the contents of the existing extension folder with the new files, then click **Reload** on the browser's Extensions page. If you moved the folder, load the new location using **Load unpacked**.
+- **Remove.** On the browser's Extensions page, click **Remove** on **CodeTantra Answer Scripts**.
+
+## How it works
+
+On request, the extension reads open CodeTantra reviews and visible links to results. It may briefly open a selected review in a background tab to obtain the PDF from the signed-in viewer, then hands the download to your browser. It uses site access for CodeTantra and the browser's Downloads permission. It has no analytics, remote service, or persistent catalogue.
+
+## Development
+
+Load this repository folder as an unpacked extension. No build step is required. Run `node --test` with Node.js 22 or newer to test result discovery, PDF selection, expired-link recovery, and batch download behaviour with fixtures.
+
+Independent project for CodeTantra users.
