@@ -47,9 +47,11 @@ function updateControls() {
 
 function updateRow(entry) {
   const row = rows.get(entry.id);
-  row.name.textContent = entry.title;
+  row.name.textContent = entry.course || entry.title || `Test #${entry.id}`;
+  row.assessment.textContent = entry.course && entry.title !== entry.course ? entry.title : '';
   const pages = entry.pageCount ? `${entry.pageCount} ${entry.pageCount === 1 ? 'page' : 'pages'}` : '';
-  row.meta.textContent = [`#${entry.id}`, pages, labels[entry.status]].filter(Boolean).join(' · ');
+  const id = entry.course || entry.title ? `#${entry.id}` : '';
+  row.meta.textContent = [id, pages, labels[entry.status]].filter(Boolean).join(' · ');
 }
 
 function render() {
@@ -63,12 +65,14 @@ function render() {
     input.type = 'checkbox';
     const span = document.createElement('span');
     const name = document.createElement('strong');
+    const assessment = document.createElement('span');
+    assessment.className = 'assessment';
     const meta = document.createElement('small');
-    span.append(name, meta);
+    span.append(name, assessment, meta);
     label.append(input, span);
     item.append(label);
     list.append(item);
-    rows.set(entry.id, { input, name, meta });
+    rows.set(entry.id, { input, name, assessment, meta });
     input.addEventListener('change', () => {
       if (input.checked) selected.add(entry.id);
       else selected.delete(entry.id);
@@ -122,6 +126,7 @@ async function run(action) {
     for (const entry of entries) {
       const result = byId.get(entry.id);
       if (!result) continue;
+      entry.course = result.course || entry.course;
       entry.title = result.title || entry.title;
       entry.pageCount = result.pageCount || entry.pageCount;
       entry.status = result.status;

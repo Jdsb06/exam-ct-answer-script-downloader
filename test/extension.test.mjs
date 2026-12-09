@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { examTitle, pdfFilename, portalOrigin, reviewLink, scanSource } from '../core.mjs';
+import { examDetails, pdfFilename, portalOrigin, reviewLink, scanSource } from '../core.mjs';
 
 const origin = 'https://campus-exams.codetantra.com';
 const review = id => `${origin}/secure/tests/mr.jsp?tsi=${id}`;
@@ -48,11 +48,20 @@ test('honors a same-site PDF explicitly linked in the Answer Script viewer', () 
   assert.equal(scanSource(viewer([], [`https://example.org/booklet.pdf`]), origin, '101').status, 'missing');
 });
 
-test('makes distinct download filenames without including the identity in the review heading', () => {
-  const title = examTitle('CS 101/Computer Science/Term I/CS 101 Midterm [#101] Student [STUDENT01] - student@example.test', '101');
-  assert.equal(title, 'CS 101 Midterm');
-  assert.equal(pdfFilename(title, '101'), 'Exam CT Answer Scripts/101 - CS 101 Midterm - Answer Script.pdf');
-  assert.equal(pdfFilename('../../Other\\folder', '103').split('/').length, 2);
+test('keeps the full course name and assessment from result and review headings', () => {
+  const card = 'CS 101/Computer Science/Term I [2026–27]/CS 101 Midterm';
+  const expected = { course: 'CS 101 — Computer Science', title: 'CS 101 Midterm' };
+  assert.deepEqual(examDetails(card), expected);
+  assert.deepEqual(examDetails(`${card} [#101] Student [STUDENT01] - student@example.test`), expected);
+  assert.deepEqual(examDetails('CS 101/Computer Science/Term I'), { ...expected, title: '' });
+  assert.deepEqual(examDetails('Standalone Midterm'), { course: '', title: 'Standalone Midterm' });
+});
+
+test('makes distinct safe download filenames with course and assessment', () => {
+  const filename = pdfFilename('CS 101 Midterm', '101', 'CS 101 — Computer Science');
+  assert.equal(filename, 'Exam CT Answer Scripts/101 - CS 101 Computer Science - CS 101 Midterm - Answer Script.pdf');
+  assert.equal(pdfFilename('../../Other\u005Cfolder', '103').split('/').length, 2);
+  assert.match(pdfFilename('Midterm', '101', '𐐀'.repeat(100)), / - Midterm - Answer Script\.pdf$/);
 });
 
 test('checks a result list and downloads only the selected papers, refreshing stale scan links', async () => {
@@ -61,7 +70,7 @@ test('checks a result list and downloads only the selected papers, refreshing st
   const removed = [];
   const downloads = [];
   const makePage = (id, url) => ({
-    url: review(id), results: true, heading: `Course/Exam ${id} [#${id}] Student`,
+    url: review(id), results: true, heading: `CS ${id}/Computer Science/Term I/Exam ${id} [#${id}] Student`,
     ...viewer([url]), pageCount: 16, links: []
   });
   const tabs = new Map([
@@ -71,8 +80,9 @@ test('checks a result list and downloads only the selected papers, refreshing st
   const pages = new Map([
     [1, {
       links: [
-        { url: review(101), title: 'Exam 101' },
-        { url: review(102), title: 'Exam 102' },
+        { url: review(101), title: '' },
+        { url: review(101), title: 'CS 101/Computer Science/Term I/Exam 101' },
+        { url: review(102), title: 'CS 102/Algorithms/Term I/Exam 102' },
         { url: `${origin}/secure/tests/take.jsp?tsi=999`, title: 'Start' }
       ]
     }],
@@ -112,6 +122,7 @@ test('checks a result list and downloads only the selected papers, refreshing st
     const send = message => new Promise(resolve => listener(message, sender, resolve));
     const catalog = await send({ action: 'catalogue' });
     assert.deepEqual(catalog.entries.map(item => item.id), ['101', '102']);
+    assert.deepEqual(catalog.entries.map(item => item.course), ['CS 101 — Computer Science', 'CS 102 — Algorithms']);
     assert.ok(catalog.entries.every(item => !('url' in item)));
     const checked = await send({ action: 'check', ids: ['101'] });
     assert.equal(checked.results[0].status, 'ready');
@@ -122,6 +133,7 @@ test('checks a result list and downloads only the selected papers, refreshing st
     assert.equal(downloads.length, 1);
     assert.equal(downloads[0].url, sign(unsigned(101), now));
     assert.equal(downloads[0].conflictAction, 'uniquify');
+    assert.equal(downloads[0].filename, 'Exam CT Answer Scripts/101 - CS 101 Computer Science - Exam 101 - Answer Script.pdf');
     assert.deepEqual(discoveries, [review(101), review(101)]);
     assert.equal(removed.length, 2);
     assert.equal(listener({ action: 'download', ids: ['102'] }, { url: origin }, () => {}), false);

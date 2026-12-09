@@ -6,7 +6,6 @@ function httpsUrl(value) {
   return url?.protocol === 'https:' && !url.username && !url.password && !url.port ? url : null;
 }
 
-
 export function portalOrigin(value) {
   if (typeof value !== 'string') return null;
   const url = httpsUrl(value);
@@ -22,15 +21,18 @@ export function reviewLink(value, origin = portalOrigin(value)) {
   return { id, url: `${origin}${reviewPath}?tsi=${id}` };
 }
 
-export function examTitle(heading, id) {
-  const marker = heading.indexOf(`[#${id}]`);
-  const prefix = marker >= 0 ? heading.slice(0, marker) : heading;
-  const parts = prefix.split('/').map(part => part.trim()).filter(Boolean);
-  const assessment = parts.at(-1);
-  const course = parts[0];
-  if (!assessment) return `Test #${id}`;
-  if (parts.length === 1 || assessment.toLowerCase().includes(course.toLowerCase())) return assessment;
-  return `${course} – ${assessment}`;
+export function examDetails(heading) {
+  // A review heading appends the student's identity after the test number.
+  const [paper] = heading.split(/\s*\[#\d+\]/, 1);
+  const parts = paper.split('/').map(part => part.trim()).filter(Boolean);
+  if (parts.length <= 1) return { course: '', title: parts[0] || '' };
+  const term = parts.findIndex(part => /^(?:term|semester)\b/i.test(part));
+  const hasCourseCode = /^[a-z]{2,8}[ .-]?\d{2,5}[a-z]?$/i.test(parts[0]);
+  const courseLength = term > 0 ? term : hasCourseCode ? 2 : 1;
+  return {
+    course: parts.slice(0, courseLength).join(' — '),
+    title: parts.slice(term > 0 ? term + 1 : courseLength).join(' / ')
+  };
 }
 
 function signatureExpires(url) {
@@ -72,10 +74,24 @@ export function scanSource(page, origin, id, now = Date.now()) {
   return { status: 'missing' };
 }
 
-export function pdfFilename(title, id) {
-  const name = title.normalize('NFKC')
+function filenamePart(value, maxBytes) {
+  const text = value.normalize('NFKC')
     .replace(/[^\p{L}\p{N} _().-]+/gu, ' ')
     .replace(/\s+/g, ' ').replace(/^[.\s]+|[.\s]+$/g, '');
-  const shortened = [...name].slice(0, 48).join('').trim();
-  return `Exam CT Answer Scripts/${id} - ${shortened || 'Test'} - Answer Script.pdf`;
+  const encoder = new TextEncoder();
+  let part = '';
+  let bytes = 0;
+  for (const character of text) {
+    bytes += encoder.encode(character).length;
+    if (bytes > maxBytes) break;
+    part += character;
+  }
+  return part.trimEnd();
+}
+
+export function pdfFilename(title, id, course = '') {
+  const coursePart = filenamePart(course, 96);
+  const titlePart = filenamePart(title, coursePart ? 68 : 144);
+  const filename = [coursePart, titlePart].filter(Boolean).join(' - ') || 'Test';
+  return `Exam CT Answer Scripts/${id} - ${filename} - Answer Script.pdf`;
 }

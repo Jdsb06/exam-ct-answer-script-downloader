@@ -13,10 +13,18 @@ export function inspectPage(includeLinks) {
   const links = [];
 
   if (includeLinks) {
-    const controls = document.querySelectorAll(
-      'a[href*="mr.jsp"], [data-href*="mr.jsp"], [data-url*="mr.jsp"], [onclick*="mr.jsp"]'
-    );
-    for (const control of controls) {
+    const selector = 'a[href*="mr.jsp"], [data-href*="mr.jsp"], [data-url*="mr.jsp"], [onclick*="mr.jsp"]';
+    const headings = '.card-header, .card-title, .panel-heading, .panel-title, .test-title, .exam-title, [title*="/"], [data-original-title*="/"], [role="heading"], h2, h3, h4, h5, h6';
+    const meaningful = text => /\p{L}/u.test(text) && !/^(?:(?:click|tap)(?: here)?(?: to)?\s+)?(?:see|view|open|show|check|my)\s*(?:(?:the|my|your|exam|test)\s+)*(?:results?|review|answers?)?\s*[.!:]?$/i.test(text);
+    const titleFrom = (node, ...attributes) => node
+      ? [...attributes.map(attribute => node.getAttribute(attribute)), node.textContent].map(clean).find(meaningful) || ''
+      : '';
+    const titleNodes = region => [...region.querySelectorAll(headings)]
+      .filter(visible)
+      .map(node => titleFrom(node, 'data-exam-title', 'title', 'data-original-title'))
+      .filter(Boolean);
+
+    for (const control of document.querySelectorAll(selector)) {
       if (!visible(control)) continue;
       const direct = [control.getAttribute('href'), control.dataset.href, control.dataset.url]
         .find(value => value?.includes('mr.jsp'));
@@ -31,16 +39,27 @@ export function inspectPage(includeLinks) {
       } catch {
         continue;
       }
-      const label = clean(control.getAttribute('aria-label') || control.title || control.textContent);
-      const row = control.closest('tr, [data-exam-title], .card');
-      const rowTitle = clean(row?.getAttribute('data-exam-title') ??
-        row?.querySelector('th, .card-title')?.textContent);
-      const useful = text => text.length > 3 && !/^(view|open|show|my)\s*(test\s+)?(results?|review)?$/i.test(text);
-      const rowCell = [...(row?.querySelectorAll('td') ?? [])]
-        .filter(cell => !cell.contains(control))
-        .map(cell => clean(cell.textContent))
-        .find(text => useful(text) && /\p{L}/u.test(text));
-      links.push({ url: url.href, title: rowTitle || (useful(label) ? label : rowCell) || '' });
+
+      const card = control.closest('[data-exam-title], .card, .panel, .test-card, .exam-card, tr');
+      let title = clean(card?.getAttribute('data-exam-title'));
+      if (!meaningful(title)) title = '';
+      if (!title && card) {
+        title = titleNodes(card)[0] || [...card.querySelectorAll('th, td')]
+          .filter(cell => !cell.contains(control))
+          .map(cell => titleFrom(cell, 'title'))
+          .find(Boolean) || '';
+      }
+
+      // Some result cards use a plain container with a heading beside the review button.
+      for (let container = control.parentElement; !title && !card && container && container !== document.body;
+        container = container.parentElement) {
+        if ([...container.querySelectorAll(selector)].filter(visible).length > 1) break;
+        const titles = new Set(titleNodes(container));
+        if (titles.size > 1) break;
+        title = titles.values().next().value || '';
+      }
+
+      links.push({ url: url.href, title: title || titleFrom(control, 'data-exam-title', 'aria-label', 'title', 'data-original-title') });
     }
   }
 

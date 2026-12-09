@@ -29,10 +29,10 @@ School and work policies can make **Load unpacked** unavailable. The ZIP is for 
 
 1. Sign in to your institution's Exam CT portal in the browser where you installed the extension.
 2. Open the **My Results** review for a completed paper and let its **Answer Script** viewer load. For a batch, open a results list with review links or open the individual paper reviews in tabs on the same portal.
-3. Click **Exam CT Answer Script Downloader**. The current paper is selected by default. Choose any papers you want or click **Select all**.
+3. Click **Exam CT Answer Script Downloader**. Each paper shows the course name and any assessment label provided by Exam CT. The current paper is selected by default. Choose any papers you want or click **Select all**.
 4. Use **Check availability** to see which papers have a PDF, or click **Download selected** to start saving the chosen scripts.
 
-The browser saves PDFs in **Exam CT Answer Scripts** under its configured Downloads folder. Filenames include the test number and title. To find the files, open `chrome://downloads` or `edge://downloads` and choose **Show in folder**.
+The browser saves PDFs in **Exam CT Answer Scripts** under its configured Downloads folder. Filenames include the test number, course name, and assessment label when available. To find the files, open `chrome://downloads` or `edge://downloads` and choose **Show in folder**.
 
 ## Troubleshooting
 

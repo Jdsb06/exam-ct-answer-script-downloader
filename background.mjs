@@ -1,4 +1,4 @@
-import { examTitle, pdfFilename, portalOrigin, reviewLink, scanSource } from './core.mjs';
+import { examDetails, pdfFilename, portalOrigin, reviewLink, scanSource } from './core.mjs';
 import { inspectPage } from './inspect.mjs';
 
 const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -30,10 +30,10 @@ async function catalogue() {
   for (const candidate of current.links) {
     const link = reviewLink(candidate.url, origin);
     if (!link) continue;
-    const title = candidate.title.slice(0, 140) || `Test #${link.id}`;
+    const details = examDetails(candidate.title);
     const previous = entries.get(link.id);
-    if (!previous || previous.title === `Test #${link.id}`) {
-      entries.set(link.id, { ...link, title, status: 'listed' });
+    if (!previous || (!previous.course && details.course) || (!previous.course && !previous.title)) {
+      entries.set(link.id, { ...link, ...details, status: 'listed' });
     }
   }
 
@@ -55,11 +55,13 @@ async function catalogue() {
       if (tab.id === active.id) existing.current = true;
       continue;
     }
+    const details = examDetails(page.heading);
     entries.set(link.id, {
       ...link,
       tabId: tab.id,
       current: tab.id === active.id,
-      title: examTitle(page.heading, link.id),
+      course: details.course || existing?.course || '',
+      title: details.title || existing?.title || '',
       pageCount: page.pageCount,
       status: status === 'ready' ? 'ready' : 'listed'
     });
@@ -76,7 +78,7 @@ async function readReview(entry, origin, windowId) {
     if (reviewLink(page?.url, origin)?.id === entry.id) {
       const hit = scanSource(page, origin, entry.id);
       if (hit.status === 'ready') {
-        return { ...hit, title: examTitle(page.heading, entry.id), pageCount: page.pageCount };
+        return { ...hit, ...examDetails(page.heading), pageCount: page.pageCount };
       }
     }
   }
@@ -97,7 +99,7 @@ async function readReview(entry, origin, windowId) {
         if (reviewLink(page?.url, origin)?.id === entry.id) {
           final = scanSource(page, origin, entry.id);
           if (final.status === 'ready' || final.status === 'ambiguous') {
-            return { ...final, title: examTitle(page.heading, entry.id), pageCount: page.pageCount };
+            return { ...final, ...examDetails(page.heading), pageCount: page.pageCount };
           }
           // The result can render before CodeTantra finishes mounting the scan viewer.
           if (page.results && !page.viewer) {
@@ -128,13 +130,13 @@ async function processBatch(action, selectedIds) {
 
   async function run() {
     for (let entry = queue.shift(); entry; entry = queue.shift()) {
-      const { status, url, title, pageCount } = await readReview(entry, origin, windowId);
-      const result = { id: entry.id, status, title, pageCount };
+      const { status, url, course, title, pageCount } = await readReview(entry, origin, windowId);
+      const result = { id: entry.id, status, course: course || entry.course, title: title || entry.title, pageCount };
       if (action === 'download' && status === 'ready') {
         try {
           result.downloadId = await chrome.downloads.download({
             url,
-            filename: pdfFilename(title || entry.title, entry.id),
+            filename: pdfFilename(result.title, entry.id, result.course),
             conflictAction: 'uniquify',
             saveAs: false
           });
@@ -159,7 +161,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message?.action === 'catalogue') {
     task = catalogue().then(({ entries, notice }) => ({
       notice,
-      entries: entries.map(({ id, current, title, pageCount, status }) => ({ id, current, title, pageCount, status }))
+      entries: entries.map(({ id, current, course, title, pageCount, status }) => ({ id, current, course, title, pageCount, status }))
     }));
   } else if (message?.action === 'check' || message?.action === 'download') {
     task = processBatch(message.action, message.ids);
