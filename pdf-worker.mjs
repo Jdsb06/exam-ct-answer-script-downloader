@@ -9,14 +9,14 @@ function release(url) {
   URL.revokeObjectURL(url);
 }
 
-async function prepareDownload({ url, origin, comments }) {
+async function prepareDownload({ url, origin, comments, marks, totalScore }) {
   const response = await fetch(url, {
     credentials: new URL(url).origin === origin ? 'include' : 'omit',
     redirect: 'error',
     signal: AbortSignal.timeout(25_000)
   });
   if (!response.ok) throw new Error('Could not fetch the answer script');
-  const pdf = await appendEvaluatorComments(await response.arrayBuffer(), comments);
+  const pdf = await appendEvaluatorComments(await response.arrayBuffer(), comments, { marks, totalScore });
   const downloadUrl = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
   temporaryUrls.set(downloadUrl, setTimeout(() => release(downloadUrl), 5 * 60_000));
   return { url: downloadUrl };

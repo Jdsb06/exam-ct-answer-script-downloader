@@ -36,7 +36,7 @@ function* wrapText(text, measure) {
   }
 }
 
-export async function appendEvaluatorComments(source, comments) {
+export async function appendEvaluatorComments(source, comments, { marks = [], totalScore } = {}) {
   const pdf = await PDFDocument.load(source, { updateMetadata: false });
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -54,26 +54,37 @@ export async function appendEvaluatorComments(source, comments) {
   let page;
   let y;
   let annexPage = 0;
+  const title = marks.length || totalScore ? 'Marks and evaluator comments' : 'Evaluator comments';
 
   function startPage() {
     page = pdf.addPage(PageSizes.A4);
-    page.drawText(annexPage ? 'Evaluator comments (continued)' : 'Evaluator comments', {
+    page.drawText(annexPage ? `${title} (continued)` : title, {
       x: margin, y: height - margin - 22, size: 23, font: bold, color: headingColor
     });
     page.drawLine({
       start: { x: margin, y: height - margin - 35 }, end: { x: width - margin, y: height - margin - 35 },
       thickness: 0.7, color: rgb(0.63, 0.72, 0.68)
     });
-    page.drawText(`Evaluator comments / ${++annexPage}`, {
+    page.drawText(`${title} / ${++annexPage}`, {
       x: margin, y: 35, size: 9, font: regular, color: headingColor
     });
     y = height - margin - 60;
+    if (annexPage === 1 && totalScore) {
+      page.drawText(`Overall marks  ${totalScore}`, { x: margin, y, size: 13, font: bold, color: bodyColor });
+      y -= 28;
+    }
   }
 
-  function drawLabel(label, continued = false) {
+  function drawLabel(label, score, continued = false) {
     page.drawText(continued ? `${label} (continued)` : label, {
       x: margin, y, size: 12, font: bold, color: headingColor
     });
+    if (score) {
+      const text = `Marks  ${score}`;
+      page.drawText(text, {
+        x: width - margin - regular.widthOfTextAtSize(text, bodySize), y, size: bodySize, font: regular, color: bodyColor
+      });
+    }
     y -= 21;
   }
 
@@ -98,19 +109,21 @@ export async function appendEvaluatorComments(source, comments) {
   }
 
   const groups = new Map();
+  for (const { label, score } of marks) groups.set(label, { score, texts: [] });
   for (const { label, text } of comments) {
-    if (!groups.has(label)) groups.set(label, []);
-    groups.get(label).push(text);
+    if (!groups.has(label)) groups.set(label, { texts: [] });
+    groups.get(label).texts.push(text);
   }
 
-  for (const [label, texts] of groups) {
-    if (!page || y < margin + 21 + lineHeight) startPage();
-    drawLabel(label);
+  if (!groups.size && totalScore) startPage();
+  for (const [label, { score, texts }] of groups) {
+    if (!page || y < margin + 21 + (texts.length ? lineHeight : 0)) startPage();
+    drawLabel(label, score);
     for (const text of texts) {
       for (const line of wrapText(text, lineWidth)) {
         if (y < margin) {
           startPage();
-          drawLabel(label, true);
+          drawLabel(label, score, true);
         }
         await drawCommentLine(line);
         y -= lineHeight;

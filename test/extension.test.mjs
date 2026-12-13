@@ -64,7 +64,8 @@ test('makes distinct safe download filenames with course and assessment', () => 
   assert.equal(filename, 'Exam CT Answer Scripts/101 - CS 101 Computer Science - CS 101 Midterm - Answer Script.pdf');
   assert.equal(pdfFilename('../../Other\u005Cfolder', '103').split('/').length, 2);
   assert.match(pdfFilename('Midterm', '101', '𐐀'.repeat(100)), / - Midterm - Answer Script\.pdf$/);
-  assert.match(pdfFilename('Midterm', '101', '', true), / - Answer Script - With Evaluator Comments\.pdf$/);
+  assert.match(pdfFilename('Midterm', '101', '', { withComments: true, withMarks: true }), / - Answer Script - With Evaluator Comments\.pdf$/);
+  assert.match(pdfFilename('Midterm', '101', '', { withMarks: true }), / - Answer Script - With Marks\.pdf$/);
 });
 
 test('checks a result list and downloads only the selected papers, refreshing stale scan links', async () => {
@@ -172,7 +173,9 @@ test('checks a result list and downloads only the selected papers, refreshing st
     assert.equal(messages.length, 0);
 
     const comments = [{ label: 'Question 1(b)', text: 'Explain this step.' }];
-    reviewWithPanels = { ...makePage(101, unsigned(101)), comments, closedAnswers: 1 };
+    const marks = [{ label: 'Question 1(b)', score: '0 / 3' }, { label: 'Question 2', score: '3.5 / 4' }];
+    const totalScore = '3.5 / 7';
+    reviewWithPanels = { ...makePage(101, unsigned(101)), comments, marks, totalScore, closedAnswers: 1 };
     pages.set(2, { ...reviewWithPanels, comments: [] });
     tabs.set(3, { id: 3, windowId: 1, url: review(102) });
     pages.set(3, { ...makePage(102, unsigned(102)), comments: [] });
@@ -181,7 +184,10 @@ test('checks a result list and downloads only the selected papers, refreshing st
       ['101', 'queued', 1], ['102', 'queued', 0]
     ]);
     assert.deepEqual(messages[0].comments, comments);
-    assert.ok(annotated.results.every(item => !('comments' in item)));
+    assert.deepEqual(messages[0].marks, marks);
+    assert.equal(messages[0].totalScore, totalScore);
+    assert.ok(annotated.results.every(item => !('comments' in item) && !('marks' in item)));
+    assert.equal(annotated.results.find(item => item.id === '101').marksIncluded, true);
     assert.equal(downloads.find(item => item.filename.includes('With Evaluator Comments')).url, 'blob:chrome-extension://fixture/commented');
     assert.equal(downloads.find(item => item.filename.includes('/102 -')).url, unsigned(102));
     assert.ok(inspections.some(({ tabId, args }) => tabId > 20 && args[2]));
@@ -209,6 +215,13 @@ test('checks a result list and downloads only the selected papers, refreshing st
     assert.equal(downloads.at(-1).url, unsigned(101));
     assert.doesNotMatch(downloads.at(-1).filename, /With Evaluator Comments/);
     failMerge = false;
+
+    pages.set(3, { ...makePage(102, unsigned(102)), comments: [], marks, totalScore });
+    const marksOnly = await send({ action: 'download', ids: ['102'], includeComments: true });
+    assert.equal(marksOnly.results[0].status, 'queued');
+    assert.equal(marksOnly.results[0].marksIncluded, true);
+    assert.equal(marksOnly.results[0].commentCount, 0);
+    assert.match(downloads.at(-1).filename, /With Marks\.pdf$/);
 
     rejectBlobDownload = true;
     const rejected = await send({ action: 'download', ids: ['101'], includeComments: true });
@@ -239,6 +252,10 @@ test('appends pages after the original pages and paginates long comments', async
   assert.deepEqual(updated.getPages().slice(0, 2).map(page => page.getSize()), [
     { width: 400, height: 500 }, { width: 500, height: 400 }
   ]);
+  const scored = await PDFDocument.load(await appendEvaluatorComments(bytes, [], {
+    marks: [{ label: 'Question 4(a)(ii)', score: '2.5 / 3' }], totalScore: '2.5 / 3'
+  }));
+  assert.equal(scored.getPageCount(), 3);
   const long = [{ label: 'Question 4(a)(ii)', text: 'Show your calculation.\n'.repeat(100) }];
   const paginated = await PDFDocument.load(await appendEvaluatorComments(bytes, long));
   assert.ok(paginated.getPageCount() > 3);

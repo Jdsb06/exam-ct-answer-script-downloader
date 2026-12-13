@@ -77,9 +77,12 @@ async function catalogue() {
 async function readFeedback(tabId, id, origin, expand = false) {
   const page = await inspect(tabId, false, true, expand);
   if (reviewLink(page?.url, origin)?.id !== id || !Array.isArray(page?.comments)) {
-    return { comments: [], incompleteComments: true };
+    return { comments: [], marks: [], incompleteComments: true };
   }
-  return { comments: page.comments, incompleteComments: page.closedAnswers > 0 };
+  return {
+    comments: page.comments, marks: page.marks ?? [], totalScore: page.totalScore,
+    incompleteComments: page.closedAnswers > 0
+  };
 }
 
 async function readReview(entry, origin, windowId, includeComments) {
@@ -126,7 +129,11 @@ async function readReview(entry, origin, windowId, includeComments) {
             }
             const comments = new Map([...feedback.comments, ...(openReview?.comments ?? [])]
               .map(comment => [JSON.stringify([comment.label, comment.text]), comment]));
-            return { ...details, ...feedback, comments: [...comments.values()] };
+            const marks = new Map([...(openReview?.marks ?? []), ...feedback.marks].map(mark => [mark.label, mark]));
+            return {
+              ...details, ...feedback, comments: [...comments.values()], marks: [...marks.values()],
+              totalScore: feedback.totalScore ?? openReview?.totalScore
+            };
           }
           if (final.status === 'ambiguous') return openReview ?? withDetails(final, page);
           // The result can render before CodeTantra finishes mounting the scan viewer.
@@ -158,7 +165,7 @@ async function openPdfPage() {
     await chrome.offscreen.createDocument({
       url: pdfPage,
       reasons: ['BLOBS'],
-      justification: 'Create a temporary PDF download with evaluator comments appended.'
+      justification: 'Create a temporary PDF download with marks and evaluator comments appended.'
     });
   }
 }
@@ -184,10 +191,10 @@ chrome.downloads.onChanged.addListener(async ({ id, state }) => {
   }
 });
 
-function downloadPdf(url, result, withComments = false) {
+function downloadPdf(url, result, feedback) {
   return chrome.downloads.download({
     url,
-    filename: pdfFilename(result.title, result.id, result.course, withComments),
+    filename: pdfFilename(result.title, result.id, result.course, feedback),
     conflictAction: 'uniquify',
     saveAs: false
   });
@@ -201,19 +208,22 @@ async function processBatch(action, selectedIds, includeComments) {
 
   async function run() {
     for (let entry = queue.shift(); entry; entry = queue.shift()) {
-      const { status, url, course, title, pageCount, comments, incompleteComments } = await readReview(entry, origin, windowId, includeComments);
+      const { status, url, course, title, pageCount, comments, marks, totalScore, incompleteComments } = await readReview(entry, origin, windowId, includeComments);
       const result = { id: entry.id, status, course: course || entry.course, title: title || entry.title, pageCount };
       if (action === 'download' && status === 'ready') {
         if (includeComments) {
           result.commentCount = 0;
           if (incompleteComments) result.commentIssue = 'incomplete';
-          if (comments?.length) {
+          const withComments = Boolean(comments?.length);
+          const withMarks = Boolean(marks?.length || totalScore);
+          if (withComments || withMarks) {
             let mergedUrl;
             try {
-              mergedUrl = await createCommentedPdf({ url, origin, comments });
-              if (!mergedUrl) throw new Error('Could not create the commented PDF');
-              result.downloadId = await downloadPdf(mergedUrl, result, true);
-              result.commentCount = comments.length;
+              mergedUrl = await createCommentedPdf({ url, origin, comments, marks, totalScore });
+              if (!mergedUrl) throw new Error('Could not create PDF with feedback');
+              result.downloadId = await downloadPdf(mergedUrl, result, { withComments, withMarks });
+              result.commentCount = comments?.length ?? 0;
+              result.marksIncluded = withMarks;
             } catch {
               if (mergedUrl) await releasePdf(mergedUrl);
               result.commentIssue = 'appendFailed';

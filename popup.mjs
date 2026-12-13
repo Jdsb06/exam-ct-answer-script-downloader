@@ -53,15 +53,17 @@ function updateRow(entry) {
   row.assessment.textContent = entry.course && entry.title !== entry.course ? entry.title : '';
   const pages = entry.pageCount ? `${entry.pageCount} ${entry.pageCount === 1 ? 'page' : 'pages'}` : '';
   const id = entry.course || entry.title ? `#${entry.id}` : '';
+  const downloaded = ['queued', 'complete'].includes(entry.status);
+  const marksStatus = downloaded && entry.marksIncluded ? 'Marks appended' : '';
   let commentStatus;
   let commentIssue;
-  if (entry.commentCount !== undefined && ['queued', 'complete'].includes(entry.status)) {
+  if (entry.commentCount !== undefined && downloaded) {
     commentStatus = entry.commentCount ? `${entry.commentCount} ${entry.commentCount === 1 ? 'comment' : 'comments'} appended`
-      : entry.commentIssue ? 'Original PDF' : 'No evaluator comments found';
+      : entry.commentIssue ? (entry.marksIncluded ? '' : 'Original PDF') : 'No evaluator comments found';
     if (entry.commentIssue === 'incomplete') commentIssue = 'Some answers could not be read';
-    if (entry.commentIssue === 'appendFailed') commentIssue = 'Could not append comments';
+    if (entry.commentIssue === 'appendFailed') commentIssue = 'Could not append marks or comments';
   }
-  row.meta.textContent = [id, pages, labels[entry.status], commentStatus, commentIssue].filter(Boolean).join(' · ');
+  row.meta.textContent = [id, pages, labels[entry.status], marksStatus, commentStatus, commentIssue].filter(Boolean).join(' · ');
 }
 
 function render() {
@@ -142,6 +144,7 @@ async function run(action) {
       entry.status = result.status;
       entry.downloadId = result.downloadId;
       entry.commentCount = result.commentCount;
+      entry.marksIncluded = result.marksIncluded;
       entry.commentIssue = result.commentIssue;
       if (result.status === 'queued') selected.delete(entry.id);
       updateRow(entry);

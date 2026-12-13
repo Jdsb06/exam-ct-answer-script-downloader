@@ -72,6 +72,19 @@ export async function inspectPage(includeLinks, includeComments, openAnswerPanel
   const answerState = control => clean(control.matches('input') ? control.value : control.innerText || control.textContent).toLowerCase();
   const answerControl = 'button, a, [role="button"], input[type="button"]';
 
+  function scorePair(node) {
+    if (!visible(node)) return null;
+    const score = /^([-\u2212+]?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/.exec(clean(node.innerText));
+    return score ? `${score[1].replace('\u2212', '-')} / ${score[2]}` : null;
+  }
+
+  function feedbackLabel(question, part, section) {
+    const number = question?.replace(/\s+/g, '');
+    const location = number ? `Question ${number}${part && !number.endsWith(part) ? part : ''}`
+      : part ? `Part ${part}` : 'General comments';
+    return section ? `Section Q${section} / ${location}` : location;
+  }
+
   function reviewAnswers() {
     const controls = [...document.querySelectorAll(answerControl)].filter(control =>
       /^(?:view|hide) answer$/.test(answerState(control)) && visible(control) && !viewer?.contains(control));
@@ -118,7 +131,11 @@ export async function inspectPage(includeLinks, includeComments, openAnswerPanel
           if (section) break;
         }
       }
-      answers.push({ control, question: question.replace(/\s+/g, ''), section, scopes, releasedPanel });
+      const header = row.closest('.userScore.card')?.querySelector(':scope > .card-header > .row')
+        ?? row.closest('table')?.tHead?.rows[0];
+      const marksColumn = [...(header?.children ?? [])].findIndex(cell => /^marks$/i.test(clean(cell.innerText)));
+      const score = scorePair(row.children[marksColumn]);
+      answers.push({ control, question: question.replace(/\s+/g, ''), section, scopes, releasedPanel, score });
     }
     return answers;
   }
@@ -181,10 +198,7 @@ export async function inspectPage(includeLinks, includeComments, openAnswerPanel
     function add(text, question, part, section) {
       text = text.trim();
       if (!text || /^(?:[-–—]+|n\/?a|none|nil|no (?:evaluator )?(?:comments?|feedback|remarks?)(?: (?:available|provided|released))?)[.!]?$/i.test(clean(text))) return;
-      const number = question?.replace(/\s+/g, '');
-      const location = number ? `Question ${number}${part && !number.endsWith(part) ? part : ''}`
-        : part ? `Part ${part}` : 'General comments';
-      const label = section ? `Section Q${section} / ${location}` : location;
+      const label = feedbackLabel(question, part, section);
       const key = `${label}\n${clean(text)}`;
       if (seen.has(key)) return;
       seen.add(key);
@@ -337,6 +351,10 @@ export async function inspectPage(includeLinks, includeComments, openAnswerPanel
     }
     feedback = {
       comments: readComments(answers),
+      marks: answers.filter(answer => answer.score).map(({ question, section, score }) => ({
+        label: feedbackLabel(question, '', section), score
+      })),
+      totalScore: scorePair(results.querySelector('#userMarks')),
       closedAnswers: answers.filter(needsExpansion).length
     };
   }
