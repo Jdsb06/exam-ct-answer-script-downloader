@@ -6,6 +6,7 @@ const count = document.querySelector('#count');
 const refresh = document.querySelector('#refresh');
 const check = document.querySelector('#check');
 const download = document.querySelector('#download');
+const comments = document.querySelector('#comments');
 
 const labels = {
   listed: 'Result listed',
@@ -17,6 +18,7 @@ const labels = {
   signIn: 'Sign in to Exam CT again',
   timeout: 'Review did not load. Try again.',
   failed: 'Could not open or download. Try again.',
+  commentsFailed: 'Could not append comments. Retry or uncheck the comments option.',
   queued: 'Downloading…',
   complete: 'Downloaded',
   interrupted: 'Download interrupted. Try again.'
@@ -36,6 +38,7 @@ function updateControls() {
   refresh.disabled = busy;
   check.disabled = busy || selected.size === 0;
   download.disabled = busy || selected.size === 0;
+  comments.disabled = busy;
   count.textContent = `${selected.size} of ${entries.length} selected`;
   for (const entry of entries) {
     const input = rows.get(entry.id)?.input;
@@ -51,7 +54,10 @@ function updateRow(entry) {
   row.assessment.textContent = entry.course && entry.title !== entry.course ? entry.title : '';
   const pages = entry.pageCount ? `${entry.pageCount} ${entry.pageCount === 1 ? 'page' : 'pages'}` : '';
   const id = entry.course || entry.title ? `#${entry.id}` : '';
-  row.meta.textContent = [id, pages, labels[entry.status]].filter(Boolean).join(' · ');
+  const commentStatus = entry.commentCount === 0 ? 'No evaluator comments found'
+    : entry.commentCount > 0 && ['queued', 'complete'].includes(entry.status)
+      ? `${entry.commentCount} ${entry.commentCount === 1 ? 'comment' : 'comments'} appended` : '';
+  row.meta.textContent = [id, pages, labels[entry.status], commentStatus].filter(Boolean).join(' · ');
 }
 
 function render() {
@@ -119,7 +125,7 @@ async function run(action) {
   updateControls();
   statusText.textContent = action === 'download' ? 'Preparing selected downloads…' : 'Checking the selected results…';
   try {
-    const response = await chrome.runtime.sendMessage({ action, ids: [...selected] });
+    const response = await chrome.runtime.sendMessage({ action, ids: [...selected], includeComments: comments.checked });
     if (response.error) throw new Error(response.error);
 
     const byId = new Map(response.results.map(result => [result.id, result]));
@@ -131,6 +137,7 @@ async function run(action) {
       entry.pageCount = result.pageCount || entry.pageCount;
       entry.status = result.status;
       entry.downloadId = result.downloadId;
+      entry.commentCount = result.commentCount;
       if (result.status === 'queued') selected.delete(entry.id);
       updateRow(entry);
     }

@@ -89,9 +89,10 @@ function filenamePart(value, maxBytes) {
   return part.trimEnd();
 }
 
-export function pdfFilename(title, id, course = '') {
+export function pdfFilename(title, id, course = '', withComments = false) {
   const coursePart = filenamePart(course, 96);
   const titlePart = filenamePart(title, coursePart ? 68 : 144);
   const filename = [coursePart, titlePart].filter(Boolean).join(' - ') || 'Test';
-  return `Exam CT Answer Scripts/${id} - ${filename} - Answer Script.pdf`;
+  const suffix = withComments ? ' - With Evaluator Comments' : '';
+  return `Exam CT Answer Scripts/${id} - ${filename} - Answer Script${suffix}.pdf`;
 }

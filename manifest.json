@@ -6,10 +6,12 @@
   "minimum_chrome_version": "126",
   "permissions": [
     "downloads",
+    "offscreen",
     "scripting"
   ],
   "host_permissions": [
-    "https://*.codetantra.com/*"
+    "https://*.codetantra.com/*",
+    "https://ct-public-bucket.s3.ap-south-1.amazonaws.com/*"
   ],
   "background": {
     "service_worker": "background.mjs",

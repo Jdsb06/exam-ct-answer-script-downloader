@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { examDetails, pdfFilename, portalOrigin, reviewLink, scanSource } from '../core.mjs';
+import { appendEvaluatorComments } from '../comments-pdf.mjs';
+import { PDFDocument } from '../vendor/pdf-lib.mjs';
 
 const origin = 'https://campus-exams.codetantra.com';
 const review = id => `${origin}/secure/tests/mr.jsp?tsi=${id}`;
@@ -62,6 +64,7 @@ test('makes distinct safe download filenames with course and assessment', () => 
   assert.equal(filename, 'Exam CT Answer Scripts/101 - CS 101 Computer Science - CS 101 Midterm - Answer Script.pdf');
   assert.equal(pdfFilename('../../Other\u005Cfolder', '103').split('/').length, 2);
   assert.match(pdfFilename('Midterm', '101', '𐐀'.repeat(100)), / - Midterm - Answer Script\.pdf$/);
+  assert.match(pdfFilename('Midterm', '101', '', true), / - Answer Script - With Evaluator Comments\.pdf$/);
 });
 
 test('checks a result list and downloads only the selected papers, refreshing stale scan links', async () => {
@@ -69,6 +72,10 @@ test('checks a result list and downloads only the selected papers, refreshing st
   const discoveries = [];
   const removed = [];
   const downloads = [];
+  const messages = [];
+  const inspections = [];
+  let offscreen = false;
+  let failMerge = false;
   const makePage = (id, url) => ({
     url: review(id), results: true, heading: `CS ${id}/Computer Science/Term I/Exam ${id} [#${id}] Student`,
     ...viewer([url]), pageCount: 16, links: []
@@ -92,10 +99,19 @@ test('checks a result list and downloads only the selected papers, refreshing st
   globalThis.chrome = {
     runtime: {
       getURL: value => `chrome-extension://fixture/${value}`,
-      onMessage: { addListener: fn => { listener = fn; } }
+      onMessage: { addListener: fn => { listener = fn; } },
+      getContexts: async () => offscreen ? [{}] : [],
+      sendMessage: async message => {
+        messages.push(message);
+        return failMerge ? {} : { url: 'blob:chrome-extension://fixture/commented' };
+      }
     },
+    offscreen: { createDocument: async () => { offscreen = true; } },
     scripting: {
-      executeScript: async ({ target }) => [{ result: pages.get(target.tabId) }]
+      executeScript: async ({ target, args }) => {
+        inspections.push(args);
+        return [{ result: pages.get(target.tabId) }];
+      }
     },
     tabs: {
       query: async options => options.active ? [tabs.get(1)] : [...tabs.values()],
@@ -112,6 +128,7 @@ test('checks a result list and downloads only the selected papers, refreshing st
       remove: async id => { removed.push(id); tabs.delete(id); pages.delete(id); }
     },
     downloads: {
+      onChanged: { addListener() {} },
       download: async info => { downloads.push(info); return downloads.length; }
     }
   };
@@ -137,7 +154,43 @@ test('checks a result list and downloads only the selected papers, refreshing st
     assert.deepEqual(discoveries, [review(101), review(101)]);
     assert.equal(removed.length, 2);
     assert.equal(listener({ action: 'download', ids: ['102'] }, { url: origin }, () => {}), false);
+    assert.ok(inspections.every(([, includeComments]) => !includeComments));
+    assert.equal(messages.length, 0);
+
+    const comments = [{ label: 'Question 1(b)', text: 'Explain this step.' }];
+    pages.set(2, { ...makePage(101, unsigned(101)), comments });
+    tabs.set(3, { id: 3, windowId: 1, url: review(102) });
+    pages.set(3, { ...makePage(102, unsigned(102)), comments: [] });
+    const annotated = await send({ action: 'download', ids: ['101', '102'], includeComments: true });
+    assert.deepEqual(annotated.results.map(({ id, status, commentCount }) => [id, status, commentCount]).sort(), [
+      ['101', 'queued', 1], ['102', 'queued', 0]
+    ]);
+    assert.deepEqual(messages[0].comments, comments);
+    assert.ok(annotated.results.every(item => !('comments' in item)));
+    assert.equal(downloads.find(item => item.filename.includes('With Evaluator Comments')).url, 'blob:chrome-extension://fixture/commented');
+    assert.equal(downloads.find(item => item.filename.includes('/102 -')).url, unsigned(102));
+
+    failMerge = true;
+    const failed = await send({ action: 'download', ids: ['101'], includeComments: true });
+    assert.equal(failed.results[0].status, 'commentsFailed');
+    assert.equal(downloads.length, 3);
   } finally {
     delete globalThis.chrome;
   }
+});
+
+test('appends pages after the original pages and paginates long comments', async () => {
+  const original = await PDFDocument.create();
+  original.addPage([400, 500]).drawText('Original first page');
+  original.addPage([500, 400]).drawText('Original second page');
+  const bytes = await original.save();
+  const comments = [{ label: 'Question 4(a)(ii)', text: 'Show your calculation.' }];
+  const updated = await PDFDocument.load(await appendEvaluatorComments(bytes, comments));
+  assert.equal(updated.getPageCount(), 3);
+  assert.deepEqual(updated.getPages().slice(0, 2).map(page => page.getSize()), [
+    { width: 400, height: 500 }, { width: 500, height: 400 }
+  ]);
+  const long = [{ label: 'Question 4(a)(ii)', text: 'Show your calculation.\n'.repeat(100) }];
+  const paginated = await PDFDocument.load(await appendEvaluatorComments(bytes, long));
+  assert.ok(paginated.getPageCount() > 3);
 });

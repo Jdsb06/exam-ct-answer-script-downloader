@@ -3,13 +3,15 @@ import { inspectPage } from './inspect.mjs';
 
 const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 const failed = { status: 'failed' };
+const pdfPage = 'pdf-worker.html';
+let openingPdfPage;
 
-async function inspect(tabId, includeLinks = false) {
+async function inspect(tabId, includeLinks = false, includeComments = false) {
   try {
     const [injection] = await chrome.scripting.executeScript({
       target: { tabId },
       func: inspectPage,
-      args: [includeLinks]
+      args: [includeLinks, includeComments]
     });
     return injection?.result ?? null;
   } catch {
@@ -72,13 +74,16 @@ async function catalogue() {
   return { notice, entries: sorted, origin, windowId: active.windowId };
 }
 
-async function readReview(entry, origin, windowId) {
+async function readReview(entry, origin, windowId, includeComments) {
+  const withDetails = (hit, page) => ({
+    ...hit, ...examDetails(page.heading), pageCount: page.pageCount, comments: page.comments
+  });
   if (entry.tabId !== undefined) {
-    const page = await inspect(entry.tabId);
+    const page = await inspect(entry.tabId, false, includeComments);
     if (reviewLink(page?.url, origin)?.id === entry.id) {
       const hit = scanSource(page, origin, entry.id);
       if (hit.status === 'ready') {
-        return { ...hit, ...examDetails(page.heading), pageCount: page.pageCount };
+        return withDetails(hit, page);
       }
     }
   }
@@ -90,17 +95,23 @@ async function readReview(entry, origin, windowId) {
     const deadline = Date.now() + 12_000;
     let final = { status: 'unavailable' };
     let missingViewerSince;
+    let readySince;
     while (Date.now() < deadline) {
       const tab = await chrome.tabs.get(scratch.id);
       if (tab.status === 'complete') {
         if (portalOrigin(tab.url) !== origin) return { status: 'signIn' };
-        page = await inspect(scratch.id);
+        page = await inspect(scratch.id, false, includeComments);
         if (page?.login) return { status: 'signIn' };
         if (reviewLink(page?.url, origin)?.id === entry.id) {
           final = scanSource(page, origin, entry.id);
-          if (final.status === 'ready' || final.status === 'ambiguous') {
-            return { ...final, ...examDetails(page.heading), pageCount: page.pageCount };
+          if (final.status === 'ready') {
+            readySince ??= Date.now();
+            // On freshly opened reviews, let feedback render after the scan becomes ready.
+            if (!includeComments || page.comments?.length || Date.now() - readySince >= 1_400) {
+              return withDetails(final, page);
+            }
           }
+          if (final.status === 'ambiguous') return withDetails(final, page);
           // The result can render before CodeTantra finishes mounting the scan viewer.
           if (page.results && !page.viewer) {
             missingViewerSince ??= Date.now();
@@ -114,7 +125,7 @@ async function readReview(entry, origin, windowId) {
       }
       await pause(350);
     }
-    return page?.results ? final : { status: 'timeout' };
+    return page?.results ? withDetails(final, page) : { status: 'timeout' };
   } catch {
     return failed;
   } finally {
@@ -122,7 +133,41 @@ async function readReview(entry, origin, windowId) {
   }
 }
 
-async function processBatch(action, selectedIds) {
+async function openPdfPage() {
+  const contexts = await chrome.runtime.getContexts({
+    contextTypes: ['OFFSCREEN_DOCUMENT'], documentUrls: [chrome.runtime.getURL(pdfPage)]
+  });
+  if (!contexts.length) {
+    await chrome.offscreen.createDocument({
+      url: pdfPage,
+      reasons: ['BLOBS'],
+      justification: 'Create a temporary PDF download with evaluator comments appended.'
+    });
+  }
+}
+
+async function createCommentedPdf(data) {
+  openingPdfPage ??= openPdfPage().finally(() => { openingPdfPage = undefined; });
+  await openingPdfPage;
+  const reply = await chrome.runtime.sendMessage({ target: pdfPage, action: 'appendComments', ...data });
+  return reply?.url;
+}
+
+function releasePdf(url) {
+  return chrome.runtime.sendMessage({ target: pdfPage, action: 'release', url }).catch(() => {});
+}
+
+chrome.downloads.onChanged.addListener(async ({ id, state }) => {
+  if (state?.current !== 'complete' && state?.current !== 'interrupted') return;
+  try {
+    const [item] = await chrome.downloads.search({ id });
+    if (item?.url?.startsWith(`blob:${chrome.runtime.getURL('')}`)) await releasePdf(item.url);
+  } catch {
+    // The offscreen page also expires its temporary URLs.
+  }
+});
+
+async function processBatch(action, selectedIds, includeComments) {
   const { entries, origin, windowId } = await catalogue();
   const selected = new Set(Array.isArray(selectedIds) ? selectedIds : []);
   const queue = entries.filter(entry => selected.has(entry.id));
@@ -130,19 +175,28 @@ async function processBatch(action, selectedIds) {
 
   async function run() {
     for (let entry = queue.shift(); entry; entry = queue.shift()) {
-      const { status, url, course, title, pageCount } = await readReview(entry, origin, windowId);
+      const { status, url, course, title, pageCount, comments } = await readReview(entry, origin, windowId, includeComments);
       const result = { id: entry.id, status, course: course || entry.course, title: title || entry.title, pageCount };
       if (action === 'download' && status === 'ready') {
+        let mergedUrl;
         try {
+          if (includeComments) {
+            result.commentCount = comments?.length ?? 0;
+            if (result.commentCount) {
+              mergedUrl = await createCommentedPdf({ url, origin, comments });
+              if (!mergedUrl) throw new Error('Could not create the commented PDF');
+            }
+          }
           result.downloadId = await chrome.downloads.download({
-            url,
-            filename: pdfFilename(result.title, entry.id, result.course),
+            url: mergedUrl || url,
+            filename: pdfFilename(result.title, entry.id, result.course, Boolean(mergedUrl)),
             conflictAction: 'uniquify',
             saveAs: false
           });
           result.status = 'queued';
         } catch {
-          result.status = 'failed';
+          if (mergedUrl) await releasePdf(mergedUrl);
+          result.status = result.commentCount && !mergedUrl ? 'commentsFailed' : 'failed';
         }
       }
       results.set(entry.id, result);
@@ -164,7 +218,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       entries: entries.map(({ id, current, course, title, pageCount, status }) => ({ id, current, course, title, pageCount, status }))
     }));
   } else if (message?.action === 'check' || message?.action === 'download') {
-    task = processBatch(message.action, message.ids);
+    task = processBatch(message.action, message.ids, message.action === 'download' && message.includeComments === true);
   } else {
     return false;
   }

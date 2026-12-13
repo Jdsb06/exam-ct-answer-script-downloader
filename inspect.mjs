@@ -1,5 +1,5 @@
 // Chrome executes this function by value in the tab's isolated world.
-export function inspectPage(includeLinks) {
+export function inspectPage(includeLinks, includeComments) {
   const visible = node => Boolean(node?.getClientRects().length)
     && getComputedStyle(node).visibility === 'visible';
   const clean = text => (text ?? '').replace(/\s+/g, ' ').trim();
@@ -7,7 +7,8 @@ export function inspectPage(includeLinks) {
   const viewer = document.querySelector('#scannedPdfDiv');
   const scan = viewer?.querySelector('#scannedPdf');
   const pageCount = Number(clean(scan?.querySelector('.pdfPageCount-scannedPdf')?.textContent)) || 0;
-  const heading = document.querySelector('#ResultsDiv h5, #ResultsDiv h4, #ResultsDiv h3');
+  const results = document.querySelector('#ResultsDiv');
+  const heading = results?.querySelector('h5, h4, h3');
   const login = Boolean(document.querySelector('#loginForm, #loginBtn'))
     || location.pathname === '/login.jsp';
   const links = [];
@@ -67,6 +68,119 @@ export function inspectPage(includeLinks) {
     .map(node => node.href || node.src || node.data).filter(isPdf);
   const loadedPdfs = scan ? performance.getEntriesByType('resource')
     .map(entry => entry.name).filter(isPdf) : [];
+
+  function readComments() {
+    const comments = [];
+    const seen = new Set();
+    const evaluatorName = /(?:(?:evaluator|examiner|grader)(?:['’]s|s['’])?|evaluation)\s+(?:comments?|feedback|remarks?)/i;
+    const evaluatorLabel = new RegExp(`^${evaluatorName.source}\\s*:?$`, 'i');
+    const evaluatorPrefix = new RegExp(`^${evaluatorName.source}\\s*:?`, 'i');
+    const numberedPart = /^(?:(?:question|q\.?)\s*(?:no\.?\s*)?)?#?\s*(\d+(?:(?:\s*\([a-z\d]+\))|(?:\.[a-z\d]+)|[a-z])*)(?=$|\s|[:.)-])/i;
+    const partOnly = /^(?:sub[ -]?part\s*|part\s*)?(\([a-z\d]+\)(?:\s*\([a-z\d]+\))*|[a-z\d]+)[.)]?$/i;
+    const fields = '[data-evaluator-comment], [data-evaluator-feedback], .evaluator-comment, .evaluator-comments, .evaluatorComment, .evaluatorComments';
+    const questionText = '[data-question-label], .question-number, .question-no, .question-label, .question-title, .part-label, .subpart-label';
+    const headingText = 'h1, h2, h3, h4, h5, h6, [role="heading"], .card-header, .panel-heading';
+    const blockTags = 'td, th, dt, dd, div, p, span, label, strong, b, button, summary';
+    const tables = new Map();
+    const displayText = node => (node?.innerText ?? '').trim();
+    const questionNumber = value => numberedPart.exec(clean(value))?.[1];
+    const partNumber = value => {
+      const part = partOnly.exec(clean(value))?.[1];
+      return part && (part.startsWith('(') ? part.replace(/\s+/g, '') : `(${part})`);
+    };
+
+    function add(text, question, part) {
+      text = text.trim();
+      if (!text || /^(?:[-–—]+|n\/?a|none|nil|no (?:evaluator )?(?:comments?|feedback|remarks?)(?: (?:available|provided|released))?)[.!]?$/i.test(clean(text))) return;
+      const number = question?.replace(/\s+/g, '');
+      const label = number ? `Question ${number}${part && !number.endsWith(part) ? part : ''}`
+        : part ? `Part ${part}` : 'General comments';
+      const key = `${label}\n${clean(text)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      comments.push({ label, text });
+    }
+
+    function questionFor(node) {
+      let question;
+      const parts = [];
+      for (let section = node; section && results.contains(section); section = section.parentElement) {
+        const { questionLabel, questionNumber: number, question: dataQuestion, partLabel, subpart, part: dataPart } = section.dataset;
+        let part = partNumber(partLabel ?? subpart ?? dataPart);
+        question ??= questionNumber(questionLabel ?? number ?? dataQuestion);
+        for (const child of section.children) {
+          if (!child.matches(`${questionText}, ${headingText}`) || !visible(child)) continue;
+          const heading = displayText(child);
+          if (/^(?:\(|part\b|sub[ -]?part\b)/i.test(heading)) part ??= partNumber(heading);
+          if (child.matches(questionText) || /^q(?:uestion\b|[.\s\d])/i.test(heading)) question ??= questionNumber(heading);
+        }
+        if (part && part !== parts[0]) parts.unshift(part);
+        // A complete question label is more specific than any enclosing section heading.
+        if (question) break;
+      }
+      return { question, part: parts.join('') };
+    }
+
+    function columnsFor(table) {
+      if (!tables.has(table)) {
+        const headers = [...(table.tHead?.rows[0]?.cells ?? table.rows[0]?.cells ?? [])];
+        const values = headers.map(cell => clean(displayText(cell)));
+        tables.set(table, {
+          header: headers[0]?.parentElement,
+          comments: values.findIndex(value => evaluatorLabel.test(value)),
+          question: values.findIndex(value => /^(?:questions?|q\.?)\s*(?:no\.?|number|#)?$/i.test(value)),
+          part: values.findIndex(value => /^(?:sub[ -]?)?parts?$/i.test(value))
+        });
+      }
+      return tables.get(table);
+    }
+
+    for (const node of results.querySelectorAll(`${fields}, ${headingText}, ${blockTags}, tr`)) {
+      if (!visible(node) || viewer?.contains(node)) continue;
+      const row = node.closest('tr');
+      const table = row?.closest('table');
+      const columns = table && columnsFor(table);
+      if (columns?.comments >= 0 && (columns.question >= 0 || columns.part >= 0)) {
+        if (node === row && row !== columns.header && visible(row.cells[columns.comments])) {
+          const location = questionFor(row);
+          add(displayText(row.cells[columns.comments]), questionNumber(displayText(row.cells[columns.question])) ?? location.question,
+            partNumber(displayText(row.cells[columns.part])) ?? location.part);
+        }
+        continue;
+      }
+      const rawLabel = clean([...node.childNodes].filter(child => child.nodeType === 3 && child.textContent.trim())
+        .map(child => child.textContent).join(' '));
+      const prefix = rawLabel.match(/^([^:]+):\s*(.*)$/);
+      const explicitlyLabeled = evaluatorLabel.test(rawLabel) || (prefix && evaluatorLabel.test(prefix[1]));
+      const field = node.matches(fields);
+      const isButton = node.matches('button, summary, [role="button"]');
+      if (!field && !explicitlyLabeled) continue;
+      if (field && node.querySelector(fields)) continue;
+
+      let text = '';
+      if (field) {
+        text = node.getAttribute('data-evaluator-comment') || node.getAttribute('data-evaluator-feedback') || '';
+      }
+      if (!text && !isButton && !node.matches('th, dt') && !node.querySelector('textarea, select, input, [contenteditable]')) {
+        text = displayText(node);
+        if (explicitlyLabeled) text = text.replace(evaluatorPrefix, '').trim();
+      }
+      if (!text && explicitlyLabeled) {
+        const sibling = node.nextElementSibling;
+        if (isButton) {
+          text = node.getAttribute('data-bs-content') || node.getAttribute('data-content') || '';
+        } else if (visible(sibling) && !sibling.matches(`button, input, textarea, select, ${headingText}, [contenteditable]`)) {
+          const value = displayText(sibling);
+          if (!/^(?:student|candidate|your)\s+(?:comments?|feedback|remarks?)\b/i.test(value)) text = value;
+        }
+      }
+      if (!text || evaluatorLabel.test(clean(text))) continue;
+      const { question, part } = questionFor(node);
+      add(text, question, part);
+    }
+    return comments;
+  }
+
   return {
     url: location.href,
     heading: clean(heading?.textContent),
@@ -76,6 +190,7 @@ export function inspectPage(includeLinks) {
     pageCount,
     viewerPdfs,
     loadedPdfs,
-    links
+    links,
+    ...(includeComments && heading && !login ? { comments: readComments() } : {})
   };
 }

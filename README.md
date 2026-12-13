@@ -30,7 +30,8 @@ School and work policies can make **Load unpacked** unavailable. The ZIP is for 
 1. Sign in to your institution's Exam CT portal in the browser where you installed the extension.
 2. Open the **My Results** review for a completed paper and let its **Answer Script** viewer load. For a batch, open a results list with review links or open the individual paper reviews in tabs on the same portal.
 3. Click **Exam CT Answer Script Downloader**. Each paper shows the course name and any assessment label provided by Exam CT. The current paper is selected by default. Choose any papers you want or click **Select all**.
-4. Use **Check availability** to see which papers have a PDF, or click **Download selected** to start saving the chosen scripts.
+4. Optionally tick **Append evaluator comments to PDFs**. The extension adds a section after the scanned pages, grouped by the question or subpart labels shown in the review. It adds continuation pages when needed. The option starts unchecked. If the extension finds no released comments for a paper, it saves the original PDF and shows that status beside the paper.
+5. Use **Check availability** to see which papers have a PDF, or click **Download selected** to start saving the chosen scripts.
 
 The browser saves PDFs in **Exam CT Answer Scripts** under its configured Downloads folder. Filenames include the test number, course name, and assessment label when available. To find the files, open `chrome://downloads` or `edge://downloads` and choose **Show in folder**.
 
@@ -42,6 +43,8 @@ The browser saves PDFs in **Exam CT Answer Scripts** under its configured Downlo
 | **Result listed** | The review is visible. Click **Check availability** to see whether CodeTantra has released the scan. |
 | **No released script** | Open the review and look for an **Answer Script** section. Only papers whose scans your institution has released can be downloaded. |
 | **Sign in** or **PDF link expired** | Sign back in on the same portal, open the review, then refresh the extension and retry. |
+| **No evaluator comments found** | Check the paper's review for released evaluator feedback. If the comments are in an expandable section, open it before retrying. |
+| **Could not append comments** | Reload the review and retry. To save just the scan, clear **Append evaluator comments to PDFs** and download again. |
 | A download never completes | Check the browser's Downloads page for an interruption or save prompt. Try downloading that paper on its own. |
 
 The extension supports the `*.codetantra.com` **My Results** review format and the scan storage used by the IIIT Bangalore exam portal. Institutions using a different viewer or storage layout may need an update. When reporting a bug, share your browser and operating system, the portal hostname, and the error message. Keep answer scripts, signed download URLs, and account details private.
@@ -53,10 +56,14 @@ The extension supports the `*.codetantra.com` **My Results** review format and t
 
 ## How it works
 
-On request, the extension reads open CodeTantra reviews and visible links to results. It may briefly open a selected review in a background tab to obtain the PDF from the signed-in viewer, then hands the download to your browser. It uses site access for CodeTantra and the browser's Downloads permission. It has no analytics, remote service, or persistent catalogue.
+On request, the extension reads open CodeTantra reviews and visible links to results. It may briefly open a selected review in a background tab to obtain the PDF from the signed-in viewer, then hands the download to your browser. To append comments, it fetches the scan from CodeTantra or its scan-storage bucket and creates the PDF locally in the browser. It has no analytics, remote service, or persistent catalogue.
 
 ## Development
 
-Load this repository folder as an unpacked extension. No build step is required. Run `node --test` with Node.js 22 or newer to test result discovery, PDF selection, expired-link recovery, and batch download behaviour with fixtures.
+Load this repository folder as an unpacked extension. No build step is required. Run `node --test` with Node.js 22 or newer to test result discovery, PDF selection, expired-link recovery, batch downloads, and PDF comment pages with fixtures.
+
+## License
+
+The project is free to use, modify, and share for noncommercial purposes under the [project license](LICENSE). Commercial use requires prior written permission and a revenue agreement. The bundled PDF library is [PDF-LIB 1.17.1](https://github.com/Hopding/pdf-lib/tree/v1.17.1), distributed under its own [MIT license](vendor/pdf-lib-LICENSE.md) with [third-party notices](vendor/THIRD-PARTY-NOTICES.md).
 
 Independent project for CodeTantra users.
