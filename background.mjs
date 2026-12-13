@@ -74,16 +74,28 @@ async function catalogue() {
   return { notice, entries: sorted, origin, windowId: active.windowId };
 }
 
+async function readFeedback(tabId, id, origin, expand = false) {
+  const page = await inspect(tabId, false, true, expand);
+  if (reviewLink(page?.url, origin)?.id !== id || !Array.isArray(page?.comments)) {
+    return { comments: [], incompleteComments: true };
+  }
+  return { comments: page.comments, incompleteComments: page.closedAnswers > 0 };
+}
+
 async function readReview(entry, origin, windowId, includeComments) {
   const withDetails = (hit, page) => ({
-    ...hit, ...examDetails(page.heading), pageCount: page.pageCount, comments: page.comments
+    ...hit, ...examDetails(page.heading), pageCount: page.pageCount
   });
+  let openReview;
   if (entry.tabId !== undefined) {
-    const page = await inspect(entry.tabId, false, includeComments);
+    const page = await inspect(entry.tabId);
     if (reviewLink(page?.url, origin)?.id === entry.id) {
       const hit = scanSource(page, origin, entry.id);
-      if (hit.status === 'ready' && (!includeComments || !page.closedAnswers)) {
-        return withDetails(hit, page);
+      if (hit.status === 'ready') {
+        const details = withDetails(hit, page);
+        if (!includeComments) return details;
+        openReview = { ...details, ...await readFeedback(entry.tabId, entry.id, origin) };
+        if (!openReview.incompleteComments) return openReview;
       }
     }
   }
@@ -95,47 +107,44 @@ async function readReview(entry, origin, windowId, includeComments) {
     const deadline = Date.now() + 12_000;
     let final = { status: 'unavailable' };
     let missingViewerSince;
-    let readySince;
     while (Date.now() < deadline) {
       const tab = await chrome.tabs.get(scratch.id);
       if (tab.status === 'complete') {
-        if (portalOrigin(tab.url) !== origin) return { status: 'signIn' };
-        page = await inspect(scratch.id, false, includeComments);
-        if (page?.login) return { status: 'signIn' };
+        if (portalOrigin(tab.url) !== origin) return openReview ?? { status: 'signIn' };
+        page = await inspect(scratch.id);
+        if (page?.login) return openReview ?? { status: 'signIn' };
         if (reviewLink(page?.url, origin)?.id === entry.id) {
           final = scanSource(page, origin, entry.id);
           if (final.status === 'ready') {
-            readySince ??= Date.now();
-            if (includeComments && page.closedAnswers) {
-              // Open read-only answer panels in the temporary tab so the user's review stays as it was.
-              const expanded = await inspect(scratch.id, false, true, true);
-              if (reviewLink(expanded?.url, origin)?.id !== entry.id || expanded?.closedAnswers || !expanded?.comments) {
-                return withDetails({ status: 'commentsFailed' }, page);
-              }
-              return withDetails(final, expanded);
+            const details = withDetails(final, page);
+            if (!includeComments) return details;
+            // Expand lazy panels in the scratch tab only. Keep scan detection independent of feedback.
+            let feedback = await readFeedback(scratch.id, entry.id, origin, true);
+            if (!feedback.incompleteComments && !feedback.comments.length) {
+              await pause(1_200);
+              feedback = await readFeedback(scratch.id, entry.id, origin, true);
             }
-            // On freshly opened reviews, let feedback render after the scan becomes ready.
-            if (!includeComments || page.comments?.length || Date.now() - readySince >= 1_400) {
-              return withDetails(final, page);
-            }
+            const comments = new Map([...feedback.comments, ...(openReview?.comments ?? [])]
+              .map(comment => [JSON.stringify([comment.label, comment.text]), comment]));
+            return { ...details, ...feedback, comments: [...comments.values()] };
           }
-          if (final.status === 'ambiguous') return withDetails(final, page);
+          if (final.status === 'ambiguous') return openReview ?? withDetails(final, page);
           // The result can render before CodeTantra finishes mounting the scan viewer.
           if (page.results && !page.viewer) {
             missingViewerSince ??= Date.now();
-            if (Date.now() - missingViewerSince > 2_500) return final;
+            if (Date.now() - missingViewerSince > 2_500) return openReview ?? final;
           } else {
             missingViewerSince = undefined;
           }
         } else if (page) {
-          return { status: 'unavailable' };
+          return openReview ?? { status: 'unavailable' };
         }
       }
       await pause(350);
     }
-    return page?.results ? withDetails(final, page) : { status: 'timeout' };
+    return openReview ?? (page?.results ? withDetails(final, page) : { status: 'timeout' });
   } catch {
-    return failed;
+    return openReview ?? failed;
   } finally {
     if (scratch?.id !== undefined) await chrome.tabs.remove(scratch.id).catch(() => {});
   }
@@ -175,6 +184,15 @@ chrome.downloads.onChanged.addListener(async ({ id, state }) => {
   }
 });
 
+function downloadPdf(url, result, withComments = false) {
+  return chrome.downloads.download({
+    url,
+    filename: pdfFilename(result.title, result.id, result.course, withComments),
+    conflictAction: 'uniquify',
+    saveAs: false
+  });
+}
+
 async function processBatch(action, selectedIds, includeComments) {
   const { entries, origin, windowId } = await catalogue();
   const selected = new Set(Array.isArray(selectedIds) ? selectedIds : []);
@@ -183,28 +201,30 @@ async function processBatch(action, selectedIds, includeComments) {
 
   async function run() {
     for (let entry = queue.shift(); entry; entry = queue.shift()) {
-      const { status, url, course, title, pageCount, comments } = await readReview(entry, origin, windowId, includeComments);
+      const { status, url, course, title, pageCount, comments, incompleteComments } = await readReview(entry, origin, windowId, includeComments);
       const result = { id: entry.id, status, course: course || entry.course, title: title || entry.title, pageCount };
       if (action === 'download' && status === 'ready') {
-        let mergedUrl;
-        try {
-          if (includeComments) {
-            result.commentCount = comments?.length ?? 0;
-            if (result.commentCount) {
+        if (includeComments) {
+          result.commentCount = 0;
+          if (incompleteComments) result.commentIssue = 'incomplete';
+          if (comments?.length) {
+            let mergedUrl;
+            try {
               mergedUrl = await createCommentedPdf({ url, origin, comments });
               if (!mergedUrl) throw new Error('Could not create the commented PDF');
+              result.downloadId = await downloadPdf(mergedUrl, result, true);
+              result.commentCount = comments.length;
+            } catch {
+              if (mergedUrl) await releasePdf(mergedUrl);
+              result.commentIssue = 'appendFailed';
             }
           }
-          result.downloadId = await chrome.downloads.download({
-            url: mergedUrl || url,
-            filename: pdfFilename(result.title, entry.id, result.course, Boolean(mergedUrl)),
-            conflictAction: 'uniquify',
-            saveAs: false
-          });
+        }
+        try {
+          result.downloadId ??= await downloadPdf(url, result);
           result.status = 'queued';
         } catch {
-          if (mergedUrl) await releasePdf(mergedUrl);
-          result.status = result.commentCount && !mergedUrl ? 'commentsFailed' : 'failed';
+          result.status = 'failed';
         }
       }
       results.set(entry.id, result);

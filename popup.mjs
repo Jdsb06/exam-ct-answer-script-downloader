@@ -18,7 +18,6 @@ const labels = {
   signIn: 'Sign in to Exam CT again',
   timeout: 'Review did not load. Try again.',
   failed: 'Could not open or download. Try again.',
-  commentsFailed: 'Could not append comments. Retry or uncheck the comments option.',
   queued: 'Downloading…',
   complete: 'Downloaded',
   interrupted: 'Download interrupted. Try again.'
@@ -54,10 +53,15 @@ function updateRow(entry) {
   row.assessment.textContent = entry.course && entry.title !== entry.course ? entry.title : '';
   const pages = entry.pageCount ? `${entry.pageCount} ${entry.pageCount === 1 ? 'page' : 'pages'}` : '';
   const id = entry.course || entry.title ? `#${entry.id}` : '';
-  const commentStatus = entry.commentCount === 0 ? 'No evaluator comments found'
-    : entry.commentCount > 0 && ['queued', 'complete'].includes(entry.status)
-      ? `${entry.commentCount} ${entry.commentCount === 1 ? 'comment' : 'comments'} appended` : '';
-  row.meta.textContent = [id, pages, labels[entry.status], commentStatus].filter(Boolean).join(' · ');
+  let commentStatus;
+  let commentIssue;
+  if (entry.commentCount !== undefined && ['queued', 'complete'].includes(entry.status)) {
+    commentStatus = entry.commentCount ? `${entry.commentCount} ${entry.commentCount === 1 ? 'comment' : 'comments'} appended`
+      : entry.commentIssue ? 'Original PDF' : 'No evaluator comments found';
+    if (entry.commentIssue === 'incomplete') commentIssue = 'Some answers could not be read';
+    if (entry.commentIssue === 'appendFailed') commentIssue = 'Could not append comments';
+  }
+  row.meta.textContent = [id, pages, labels[entry.status], commentStatus, commentIssue].filter(Boolean).join(' · ');
 }
 
 function render() {
@@ -138,6 +142,7 @@ async function run(action) {
       entry.status = result.status;
       entry.downloadId = result.downloadId;
       entry.commentCount = result.commentCount;
+      entry.commentIssue = result.commentIssue;
       if (result.status === 'queued') selected.delete(entry.id);
       updateRow(entry);
     }
@@ -147,7 +152,8 @@ async function run(action) {
     const summary = action === 'download'
       ? `${success} ${success === 1 ? 'download' : 'downloads'} started`
       : `${success} ${success === 1 ? 'PDF' : 'PDFs'} available`;
-    statusText.textContent = failed ? `${summary}. See the paper list for details.` : `${summary}.`;
+    statusText.textContent = failed || response.results.some(result => result.commentIssue)
+      ? `${summary}. See the paper list for details.` : `${summary}.`;
 
     await Promise.all(entries.filter(entry => entry.status === 'queued').map(async entry => {
       const [item] = await chrome.downloads.search({ id: entry.downloadId });

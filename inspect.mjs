@@ -93,6 +93,10 @@ export async function inspectPage(includeLinks, includeComments, openAnswerPanel
       const id = control.getAttribute('aria-controls') || [control.dataset.bsTarget, control.dataset.target, control.getAttribute('href')]
         .find(value => /^#[^\s]+$/.test(value ?? ''))?.slice(1);
       const target = id && document.getElementById(id);
+      // CodeTantra provides the complete answer body behind its visible Bootstrap toggle.
+      const releasedPanel = control.matches('button.viewAnswerBtn[data-toggle="collapse"]')
+        && target?.matches('.questionBody.ct-qid') && target.closest('.card') === control.closest('.card')
+        && target.querySelector(':scope > .card-body') ? target : null;
       const scopes = [row];
       if (target && !containsOtherAnswer(target, control)) scopes.push(target);
       for (let parent = row.parentElement; parent && parent !== results && parent !== document.body
@@ -114,7 +118,7 @@ export async function inspectPage(includeLinks, includeComments, openAnswerPanel
           if (section) break;
         }
       }
-      answers.push({ control, question: question.replace(/\s+/g, ''), section, scopes });
+      answers.push({ control, question: question.replace(/\s+/g, ''), section, scopes, releasedPanel });
     }
     return answers;
   }
@@ -126,8 +130,11 @@ export async function inspectPage(includeLinks, includeComments, openAnswerPanel
     return !href || href.startsWith('#') || /^javascript:\s*void\(0\);?$/i.test(href);
   }
 
+  const needsExpansion = ({ control, releasedPanel }) => !releasedPanel && answerState(control) === 'view answer'
+    && control.getAttribute('aria-expanded') !== 'true';
+
   async function expandAnswers(answers) {
-    const closed = answers.filter(({ control }) => answerState(control) === 'view answer');
+    const closed = answers.filter(needsExpansion);
     if (!closed.length) return;
     const deadline = Date.now() + 6_000;
     let changedAt = Date.now();
@@ -182,6 +189,23 @@ export async function inspectPage(includeLinks, includeComments, openAnswerPanel
       if (seen.has(key)) return;
       seen.add(key);
       comments.push({ label, text });
+    }
+
+    function visibleWithinPanel(field, panel) {
+      for (let node = field; node && node !== panel; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (node.hidden || node.getAttribute('aria-hidden') === 'true' || style.display === 'none' || style.visibility !== 'visible') return false;
+      }
+      return true;
+    }
+
+    for (const { releasedPanel, question, section } of answers) {
+      if (!releasedPanel) continue;
+      for (const field of releasedPanel.querySelectorAll('textarea[readonly], textarea[disabled]')) {
+        if (evaluatorLabel.test(clean(field.previousElementSibling?.textContent)) && visibleWithinPanel(field, releasedPanel)) {
+          add(field.value, question, '', section);
+        }
+      }
     }
 
     function questionFor(node) {
@@ -313,8 +337,7 @@ export async function inspectPage(includeLinks, includeComments, openAnswerPanel
     }
     feedback = {
       comments: readComments(answers),
-      closedAnswers: answers.filter(({ control }) => answerState(control) === 'view answer'
-        && control.getAttribute('aria-expanded') !== 'true').length
+      closedAnswers: answers.filter(needsExpansion).length
     };
   }
 

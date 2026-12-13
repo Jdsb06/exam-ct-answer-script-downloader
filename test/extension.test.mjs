@@ -76,7 +76,9 @@ test('checks a result list and downloads only the selected papers, refreshing st
   const inspections = [];
   let offscreen = false;
   let failMerge = false;
+  let rejectBlobDownload = false;
   let failAnswerExpansion = false;
+  let failFeedbackInspection = false;
   let reviewWithPanels;
   const makePage = (id, url) => ({
     url: review(id), results: true, heading: `CS ${id}/Computer Science/Term I/Exam ${id} [#${id}] Student`,
@@ -113,6 +115,7 @@ test('checks a result list and downloads only the selected papers, refreshing st
       executeScript: async ({ target, args }) => {
         inspections.push({ tabId: target.tabId, args });
         const page = pages.get(target.tabId);
+        if (args[1] && failFeedbackInspection) throw new Error('The comments could not be read');
         if (args[2]) {
           assert.notEqual(target.tabId, 2, 'Only the temporary tab should open collapsed answers');
           if (!failAnswerExpansion) return [{ result: { ...page, comments: reviewWithPanels.comments, closedAnswers: 0 } }];
@@ -136,7 +139,11 @@ test('checks a result list and downloads only the selected papers, refreshing st
     },
     downloads: {
       onChanged: { addListener() {} },
-      download: async info => { downloads.push(info); return downloads.length; }
+      download: async info => {
+        if (rejectBlobDownload && info.url.startsWith('blob:')) throw new Error('Could not queue the generated PDF');
+        downloads.push(info);
+        return downloads.length;
+      }
     }
   };
 
@@ -182,14 +189,40 @@ test('checks a result list and downloads only the selected papers, refreshing st
 
     failAnswerExpansion = true;
     const unexpanded = await send({ action: 'download', ids: ['101'], includeComments: true });
-    assert.equal(unexpanded.results[0].status, 'commentsFailed');
-    assert.equal(downloads.length, 3);
+    assert.equal(unexpanded.results[0].status, 'queued');
+    assert.equal(unexpanded.results[0].commentIssue, 'incomplete');
+    assert.equal(unexpanded.results[0].commentCount, 1);
+    assert.equal(downloads.at(-1).url, 'blob:chrome-extension://fixture/commented');
     failAnswerExpansion = false;
+
+    const openedBefore = discoveries.length;
+    pages.set(2, { ...reviewWithPanels, closedAnswers: 0 });
+    const preloaded = await send({ action: 'download', ids: ['101'], includeComments: true });
+    assert.equal(preloaded.results[0].commentCount, 1);
+    assert.equal(discoveries.length, openedBefore, 'Already rendered feedback should use the current review');
 
     failMerge = true;
     const failed = await send({ action: 'download', ids: ['101'], includeComments: true });
-    assert.equal(failed.results[0].status, 'commentsFailed');
-    assert.equal(downloads.length, 3);
+    assert.equal(failed.results[0].status, 'queued');
+    assert.equal(failed.results[0].commentIssue, 'appendFailed');
+    assert.equal(failed.results[0].commentCount, 0);
+    assert.equal(downloads.at(-1).url, unsigned(101));
+    assert.doesNotMatch(downloads.at(-1).filename, /With Evaluator Comments/);
+    failMerge = false;
+
+    rejectBlobDownload = true;
+    const rejected = await send({ action: 'download', ids: ['101'], includeComments: true });
+    assert.equal(rejected.results[0].commentIssue, 'appendFailed');
+    assert.equal(downloads.at(-1).url, unsigned(101));
+    assert.equal(messages.at(-1).action, 'release');
+    rejectBlobDownload = false;
+
+    failFeedbackInspection = true;
+    const unread = await send({ action: 'download', ids: ['101'], includeComments: true });
+    assert.equal(unread.results[0].status, 'queued');
+    assert.equal(unread.results[0].commentIssue, 'incomplete');
+    assert.equal(unread.results[0].commentCount, 0);
+    assert.equal(downloads.at(-1).url, unsigned(101));
   } finally {
     delete globalThis.chrome;
   }
