@@ -76,6 +76,8 @@ test('checks a result list and downloads only the selected papers, refreshing st
   const inspections = [];
   let offscreen = false;
   let failMerge = false;
+  let failAnswerExpansion = false;
+  let reviewWithPanels;
   const makePage = (id, url) => ({
     url: review(id), results: true, heading: `CS ${id}/Computer Science/Term I/Exam ${id} [#${id}] Student`,
     ...viewer([url]), pageCount: 16, links: []
@@ -109,8 +111,13 @@ test('checks a result list and downloads only the selected papers, refreshing st
     offscreen: { createDocument: async () => { offscreen = true; } },
     scripting: {
       executeScript: async ({ target, args }) => {
-        inspections.push(args);
-        return [{ result: pages.get(target.tabId) }];
+        inspections.push({ tabId: target.tabId, args });
+        const page = pages.get(target.tabId);
+        if (args[2]) {
+          assert.notEqual(target.tabId, 2, 'Only the temporary tab should open collapsed answers');
+          if (!failAnswerExpansion) return [{ result: { ...page, comments: reviewWithPanels.comments, closedAnswers: 0 } }];
+        }
+        return [{ result: page }];
       }
     },
     tabs: {
@@ -121,7 +128,7 @@ test('checks a result list and downloads only the selected papers, refreshing st
         const id = reviewLink(url, origin).id;
         const tab = { id: 20 + discoveries.length, url, status: 'complete' };
         tabs.set(tab.id, tab);
-        pages.set(tab.id, makePage(id, sign(unsigned(id), now)));
+        pages.set(tab.id, id === '101' && reviewWithPanels ? reviewWithPanels : makePage(id, sign(unsigned(id), now)));
         return tab;
       },
       get: async id => tabs.get(id),
@@ -154,11 +161,12 @@ test('checks a result list and downloads only the selected papers, refreshing st
     assert.deepEqual(discoveries, [review(101), review(101)]);
     assert.equal(removed.length, 2);
     assert.equal(listener({ action: 'download', ids: ['102'] }, { url: origin }, () => {}), false);
-    assert.ok(inspections.every(([, includeComments]) => !includeComments));
+    assert.ok(inspections.every(({ args: [, includeComments, openAnswers] }) => !includeComments && !openAnswers));
     assert.equal(messages.length, 0);
 
     const comments = [{ label: 'Question 1(b)', text: 'Explain this step.' }];
-    pages.set(2, { ...makePage(101, unsigned(101)), comments });
+    reviewWithPanels = { ...makePage(101, unsigned(101)), comments, closedAnswers: 1 };
+    pages.set(2, { ...reviewWithPanels, comments: [] });
     tabs.set(3, { id: 3, windowId: 1, url: review(102) });
     pages.set(3, { ...makePage(102, unsigned(102)), comments: [] });
     const annotated = await send({ action: 'download', ids: ['101', '102'], includeComments: true });
@@ -169,6 +177,14 @@ test('checks a result list and downloads only the selected papers, refreshing st
     assert.ok(annotated.results.every(item => !('comments' in item)));
     assert.equal(downloads.find(item => item.filename.includes('With Evaluator Comments')).url, 'blob:chrome-extension://fixture/commented');
     assert.equal(downloads.find(item => item.filename.includes('/102 -')).url, unsigned(102));
+    assert.ok(inspections.some(({ tabId, args }) => tabId > 20 && args[2]));
+    assert.equal(removed.length, 3);
+
+    failAnswerExpansion = true;
+    const unexpanded = await send({ action: 'download', ids: ['101'], includeComments: true });
+    assert.equal(unexpanded.results[0].status, 'commentsFailed');
+    assert.equal(downloads.length, 3);
+    failAnswerExpansion = false;
 
     failMerge = true;
     const failed = await send({ action: 'download', ids: ['101'], includeComments: true });

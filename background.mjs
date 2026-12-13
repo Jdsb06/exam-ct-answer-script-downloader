@@ -6,12 +6,12 @@ const failed = { status: 'failed' };
 const pdfPage = 'pdf-worker.html';
 let openingPdfPage;
 
-async function inspect(tabId, includeLinks = false, includeComments = false) {
+async function inspect(tabId, includeLinks = false, includeComments = false, openAnswerPanels = false) {
   try {
     const [injection] = await chrome.scripting.executeScript({
       target: { tabId },
       func: inspectPage,
-      args: [includeLinks, includeComments]
+      args: [includeLinks, includeComments, openAnswerPanels]
     });
     return injection?.result ?? null;
   } catch {
@@ -82,7 +82,7 @@ async function readReview(entry, origin, windowId, includeComments) {
     const page = await inspect(entry.tabId, false, includeComments);
     if (reviewLink(page?.url, origin)?.id === entry.id) {
       const hit = scanSource(page, origin, entry.id);
-      if (hit.status === 'ready') {
+      if (hit.status === 'ready' && (!includeComments || !page.closedAnswers)) {
         return withDetails(hit, page);
       }
     }
@@ -106,6 +106,14 @@ async function readReview(entry, origin, windowId, includeComments) {
           final = scanSource(page, origin, entry.id);
           if (final.status === 'ready') {
             readySince ??= Date.now();
+            if (includeComments && page.closedAnswers) {
+              // Open read-only answer panels in the temporary tab so the user's review stays as it was.
+              const expanded = await inspect(scratch.id, false, true, true);
+              if (reviewLink(expanded?.url, origin)?.id !== entry.id || expanded?.closedAnswers || !expanded?.comments) {
+                return withDetails({ status: 'commentsFailed' }, page);
+              }
+              return withDetails(final, expanded);
+            }
             // On freshly opened reviews, let feedback render after the scan becomes ready.
             if (!includeComments || page.comments?.length || Date.now() - readySince >= 1_400) {
               return withDetails(final, page);

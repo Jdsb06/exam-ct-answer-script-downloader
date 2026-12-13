@@ -1,5 +1,5 @@
 // Chrome executes this function by value in the tab's isolated world.
-export function inspectPage(includeLinks, includeComments) {
+export async function inspectPage(includeLinks, includeComments, openAnswerPanels = false) {
   const visible = node => Boolean(node?.getClientRects().length)
     && getComputedStyle(node).visibility === 'visible';
   const clean = text => (text ?? '').replace(/\s+/g, ' ').trim();
@@ -69,7 +69,89 @@ export function inspectPage(includeLinks, includeComments) {
   const loadedPdfs = scan ? performance.getEntriesByType('resource')
     .map(entry => entry.name).filter(isPdf) : [];
 
-  function readComments() {
+  const answerState = control => clean(control.matches('input') ? control.value : control.innerText || control.textContent).toLowerCase();
+  const answerControl = 'button, a, [role="button"], input[type="button"]';
+
+  function reviewAnswers() {
+    const controls = [...document.querySelectorAll(answerControl)].filter(control =>
+      /^(?:view|hide) answer$/.test(answerState(control)) && visible(control) && !viewer?.contains(control));
+    const containsOtherAnswer = (node, control) => controls.some(other => other !== control && node?.contains(other));
+    const answers = [];
+    for (const control of controls) {
+      let row = control.parentElement;
+      let question;
+      for (; row && row !== document.body && !containsOtherAnswer(row, control); row = row.parentElement) {
+        // CodeTantra's question cards put Q No. in the first cell of the row.
+        const cell = row.firstElementChild;
+        if (cell && !cell.contains(control)) {
+          question = /^(\d+(?:\s*\([a-z\d]+\)|[.\-][a-z\d]+|[a-z])*)\.?$/i.exec(clean(cell.innerText))?.[1];
+          if (question) break;
+        }
+      }
+      if (!question) continue;
+
+      const id = control.getAttribute('aria-controls') || [control.dataset.bsTarget, control.dataset.target, control.getAttribute('href')]
+        .find(value => /^#[^\s]+$/.test(value ?? ''))?.slice(1);
+      const target = id && document.getElementById(id);
+      const scopes = [row];
+      if (target && !containsOtherAnswer(target, control)) scopes.push(target);
+      for (let parent = row.parentElement; parent && parent !== results && parent !== document.body
+        && !containsOtherAnswer(parent, control); parent = parent.parentElement) {
+        scopes.push(parent);
+      }
+      const following = row.nextElementSibling;
+      if (following && !containsOtherAnswer(following, control) && (row.tagName !== 'TR' || following.cells?.length === 1)) {
+        scopes.push(following);
+      }
+
+      let section;
+      for (let group = row.parentElement; group && group !== results && group !== document.body && !section; group = group.parentElement) {
+        for (const child of group.children) {
+          if (child.contains(row)) break;
+          if (containsOtherAnswer(child, control)) continue;
+          const firstLine = (child.innerText ?? '').trim().split('\n', 1)[0];
+          section = /^q\s*(\d+)[.:-]\s*\p{L}/iu.exec(firstLine)?.[1];
+          if (section) break;
+        }
+      }
+      answers.push({ control, question: question.replace(/\s+/g, ''), section, scopes });
+    }
+    return answers;
+  }
+
+  function canOpen(control) {
+    if (control.matches(':disabled') || control.getAttribute('aria-disabled') === 'true') return false;
+    if (control.form && control.type !== 'button') return false;
+    const href = control.getAttribute('href');
+    return !href || href.startsWith('#') || /^javascript:\s*void\(0\);?$/i.test(href);
+  }
+
+  async function expandAnswers(answers) {
+    const closed = answers.filter(({ control }) => answerState(control) === 'view answer');
+    if (!closed.length) return;
+    const deadline = Date.now() + 6_000;
+    let changedAt = Date.now();
+    const observer = new MutationObserver(() => { changedAt = Date.now(); });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true,
+      attributeFilter: ['class', 'hidden', 'aria-busy', 'aria-expanded'] });
+    try {
+      for (const { control } of closed) {
+        if (answerState(control) === 'view answer' && canOpen(control)) control.click();
+      }
+      while (Date.now() < deadline) {
+        const stillClosed = closed.some(({ control }) => control.isConnected && answerState(control) === 'view answer'
+          && control.getAttribute('aria-expanded') !== 'true');
+        const loading = closed.some(({ scopes }) => scopes.some(scope =>
+          [...scope.querySelectorAll('[aria-busy="true"], .spinner-border, .spinner-grow')].some(visible)));
+        if (!stillClosed && !loading && Date.now() - changedAt >= 700) break;
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+    } finally {
+      observer.disconnect();
+    }
+  }
+
+  function readComments(answers) {
     const comments = [];
     const seen = new Set();
     const evaluatorName = /(?:(?:evaluator|examiner|grader)(?:['’]s|s['’])?|evaluation)\s+(?:comments?|feedback|remarks?)/i;
@@ -80,7 +162,7 @@ export function inspectPage(includeLinks, includeComments) {
     const fields = '[data-evaluator-comment], [data-evaluator-feedback], .evaluator-comment, .evaluator-comments, .evaluatorComment, .evaluatorComments';
     const questionText = '[data-question-label], .question-number, .question-no, .question-label, .question-title, .part-label, .subpart-label';
     const headingText = 'h1, h2, h3, h4, h5, h6, [role="heading"], .card-header, .panel-heading';
-    const blockTags = 'td, th, dt, dd, div, p, span, label, strong, b, button, summary';
+    const blockTags = 'td, th, dt, dd, div, p, span, label, strong, b, button, summary, textarea[aria-label], textarea[aria-labelledby]';
     const tables = new Map();
     const displayText = node => (node?.innerText ?? '').trim();
     const questionNumber = value => numberedPart.exec(clean(value))?.[1];
@@ -89,12 +171,13 @@ export function inspectPage(includeLinks, includeComments) {
       return part && (part.startsWith('(') ? part.replace(/\s+/g, '') : `(${part})`);
     };
 
-    function add(text, question, part) {
+    function add(text, question, part, section) {
       text = text.trim();
       if (!text || /^(?:[-–—]+|n\/?a|none|nil|no (?:evaluator )?(?:comments?|feedback|remarks?)(?: (?:available|provided|released))?)[.!]?$/i.test(clean(text))) return;
       const number = question?.replace(/\s+/g, '');
-      const label = number ? `Question ${number}${part && !number.endsWith(part) ? part : ''}`
+      const location = number ? `Question ${number}${part && !number.endsWith(part) ? part : ''}`
         : part ? `Part ${part}` : 'General comments';
+      const label = section ? `Section Q${section} / ${location}` : location;
       const key = `${label}\n${clean(text)}`;
       if (seen.has(key)) return;
       seen.add(key);
@@ -102,6 +185,7 @@ export function inspectPage(includeLinks, includeComments) {
     }
 
     function questionFor(node) {
+      const answer = answers.find(({ scopes }) => scopes.some(scope => scope.contains(node)));
       let question;
       const parts = [];
       for (let section = node; section && results.contains(section); section = section.parentElement) {
@@ -118,7 +202,8 @@ export function inspectPage(includeLinks, includeComments) {
         // A complete question label is more specific than any enclosing section heading.
         if (question) break;
       }
-      return { question, part: parts.join('') };
+      const number = answer && !question?.startsWith(`${answer.question}(`) ? answer.question : question;
+      return { question: number, part: parts.join(''), section: answer?.section };
     }
 
     function columnsFor(table) {
@@ -135,7 +220,39 @@ export function inspectPage(includeLinks, includeComments) {
       return tables.get(table);
     }
 
-    for (const node of results.querySelectorAll(`${fields}, ${headingText}, ${blockTags}, tr`)) {
+    const selector = `${fields}, ${headingText}, ${blockTags}, tr`;
+    const nodes = new Set(results.querySelectorAll(selector));
+    for (const { scopes } of answers) {
+      for (const scope of scopes) {
+        if (results.contains(scope)) continue;
+        if (scope.matches(selector)) nodes.add(scope);
+        for (const node of scope.querySelectorAll(selector)) nodes.add(node);
+      }
+    }
+
+    const textAreaLabel = field => clean(field.getAttribute('aria-label') || [...(field.labels ?? [])]
+      .map(label => label.innerText).join(' ') || (field.getAttribute('aria-labelledby') ?? '').split(/\s+/)
+      .map(id => document.getElementById(id)?.innerText).join(' '));
+    const evaluatorValue = field => {
+      if (!field?.matches('textarea') || !visible(field)) return '';
+      const label = textAreaLabel(field);
+      return !label || evaluatorLabel.test(label) ? field.value : '';
+    };
+
+    function valueAfterLabel(label) {
+      const labelText = clean(displayText(label));
+      for (let wrapper = label; wrapper && clean(displayText(wrapper)) === labelText; wrapper = wrapper.parentElement) {
+        const sibling = wrapper.nextElementSibling;
+        const siblingText = clean(displayText(sibling));
+        if (/^(?:student|candidate|your)\s+(?:comments?|feedback|remarks?)\b/i.test(siblingText)) break;
+        const fields = sibling?.matches('textarea') ? [sibling] : sibling?.querySelectorAll('textarea');
+        if (fields?.length === 1) return evaluatorValue(fields[0]);
+        if (sibling) break;
+      }
+      return '';
+    }
+
+    for (const node of nodes) {
       if (!visible(node) || viewer?.contains(node)) continue;
       const row = node.closest('tr');
       const table = row?.closest('table');
@@ -143,15 +260,17 @@ export function inspectPage(includeLinks, includeComments) {
       if (columns?.comments >= 0 && (columns.question >= 0 || columns.part >= 0)) {
         if (node === row && row !== columns.header && visible(row.cells[columns.comments])) {
           const location = questionFor(row);
-          add(displayText(row.cells[columns.comments]), questionNumber(displayText(row.cells[columns.question])) ?? location.question,
-            partNumber(displayText(row.cells[columns.part])) ?? location.part);
+          const cell = row.cells[columns.comments];
+          add(evaluatorValue(cell.querySelector('textarea')) || displayText(cell), questionNumber(displayText(row.cells[columns.question])) ?? location.question,
+            partNumber(displayText(row.cells[columns.part])) ?? location.part, location.section);
         }
         continue;
       }
       const rawLabel = clean([...node.childNodes].filter(child => child.nodeType === 3 && child.textContent.trim())
         .map(child => child.textContent).join(' '));
       const prefix = rawLabel.match(/^([^:]+):\s*(.*)$/);
-      const explicitlyLabeled = evaluatorLabel.test(rawLabel) || (prefix && evaluatorLabel.test(prefix[1]));
+      const explicitlyLabeled = evaluatorLabel.test(rawLabel) || (prefix && evaluatorLabel.test(prefix[1]))
+        || (node.matches('textarea') && evaluatorLabel.test(textAreaLabel(node)));
       const field = node.matches(fields);
       const isButton = node.matches('button, summary, [role="button"]');
       if (!field && !explicitlyLabeled) continue;
@@ -160,6 +279,10 @@ export function inspectPage(includeLinks, includeComments) {
       let text = '';
       if (field) {
         text = node.getAttribute('data-evaluator-comment') || node.getAttribute('data-evaluator-feedback') || '';
+      }
+      if (!text && (field || explicitlyLabeled)) {
+        text = evaluatorValue(node) || evaluatorValue(node.control) || evaluatorValue(node.querySelector('textarea'));
+        if (!text && explicitlyLabeled && !node.matches('textarea')) text = valueAfterLabel(node);
       }
       if (!text && !isButton && !node.matches('th, dt') && !node.querySelector('textarea, select, input, [contenteditable]')) {
         text = displayText(node);
@@ -175,10 +298,24 @@ export function inspectPage(includeLinks, includeComments) {
         }
       }
       if (!text || evaluatorLabel.test(clean(text))) continue;
-      const { question, part } = questionFor(node);
-      add(text, question, part);
+      const { question, part, section } = questionFor(node);
+      add(text, question, part, section);
     }
     return comments;
+  }
+
+  let feedback;
+  if (includeComments && heading && !login) {
+    let answers = reviewAnswers();
+    if (openAnswerPanels && location.pathname === '/secure/tests/mr.jsp') {
+      await expandAnswers(answers);
+      answers = reviewAnswers();
+    }
+    feedback = {
+      comments: readComments(answers),
+      closedAnswers: answers.filter(({ control }) => answerState(control) === 'view answer'
+        && control.getAttribute('aria-expanded') !== 'true').length
+    };
   }
 
   return {
@@ -191,6 +328,6 @@ export function inspectPage(includeLinks, includeComments) {
     viewerPdfs,
     loadedPdfs,
     links,
-    ...(includeComments && heading && !login ? { comments: readComments() } : {})
+    ...feedback
   };
 }
