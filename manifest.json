@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Exam CT Answer Script Downloader",
-  "version": "1.0.2",
-  "description": "Choose released Exam CT answer scripts and save the original PDFs from CodeTantra.",
+  "version": "1.1.0",
+  "description": "Download released Exam CT answer scripts with optional evaluator comments.",
   "minimum_chrome_version": "126",
   "permissions": [
     "downloads",
