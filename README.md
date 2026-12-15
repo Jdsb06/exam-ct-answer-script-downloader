@@ -30,8 +30,9 @@ School and work policies can make **Load unpacked** unavailable. The ZIP is for 
 1. Sign in to your institution's Exam CT portal in the browser where you installed the extension.
 2. Open the **My Results** review for a completed paper and let its **Answer Script** viewer load. For a batch, open a results list with review links or open the individual paper reviews in tabs on the same portal.
 3. Click **Exam CT Answer Script Downloader**. Each paper shows the course name and any assessment label provided by Exam CT. The current paper is selected by default. Choose any papers you want or click **Select all**.
-4. Optionally tick **Append marks and evaluator comments to PDFs**. The extension adds the overall mark shown by Exam CT, awarded and maximum marks for each scored question, and any released evaluator comments after the scanned pages. It opens a temporary review tab for panels that load on demand. The option starts unchecked. The paper list reports what was appended and whether it saved the original scan instead.
-5. Use **Check availability** to see which papers have a PDF, or click **Download selected** to start saving the chosen scripts.
+4. **Append exam questions and images to PDFs** is checked by default. The extension adds the released prompts and their images in review order, including subparts, at the end of each PDF. Clear the checkbox to skip the question pages.
+5. Optionally tick **Append marks and evaluator comments to PDFs**. The extension adds the overall mark shown by Exam CT, awarded and maximum marks for each scored question, and any released evaluator comments after the scanned pages. It opens a temporary review tab for panels that load on demand. The option starts unchecked. The paper list reports what was appended and whether it saved the original scan instead.
+6. Use **Check availability** to see which papers have a PDF, or click **Download selected** to start saving the chosen scripts.
 
 The browser saves PDFs in **Exam CT Answer Scripts** under its configured Downloads folder. Filenames include the test number, course name, and assessment label when available. To find the files, open `chrome://downloads` or `edge://downloads` and choose **Show in folder**.
 
@@ -45,6 +46,7 @@ The browser saves PDFs in **Exam CT Answer Scripts** under its configured Downlo
 | **Sign in** or **PDF link expired** | Sign back in on the same portal, open the review, then refresh the extension and retry. |
 | **No evaluator comments found** | Check the paper's review for released evaluator feedback. If the comments are in an expandable section, open it before retrying. |
 | **Some answers could not be read** or **Could not append marks or comments** | The paper list shows whether the downloaded file includes marks or comments. Reload the review and retry to collect the full feedback. |
+| **Some questions could not be read** or **question image unavailable** | Open the paper’s review and check that the questions and images load there. Retry the download after they appear. |
 | A download never completes | Check the browser's Downloads page for an interruption or save prompt. Try downloading that paper on its own. |
 
 The extension supports the `*.codetantra.com` **My Results** review format and the scan storage used by the IIIT Bangalore exam portal. Institutions using a different viewer or storage layout may need an update. When reporting a bug, share your browser and operating system, the portal hostname, and the error message. Keep answer scripts, signed download URLs, and account details private.
@@ -56,11 +58,11 @@ The extension supports the `*.codetantra.com` **My Results** review format and t
 
 ## How it works
 
-On request, the extension reads open CodeTantra reviews and visible links to results. It may briefly open a selected review in a background tab to obtain the PDF from the signed-in viewer, then hands the download to your browser. To append comments, it fetches the scan from CodeTantra or its scan-storage bucket and creates the PDF locally in the browser. It has no analytics, remote service, or persistent catalogue.
+On request, the extension reads open CodeTantra reviews and visible links to results. It may briefly open a selected review in a background tab to obtain the PDF from the signed-in viewer, then hands the download to your browser. To add questions or feedback, it reads the released review panels and creates the combined PDF locally in the browser. It has no analytics, remote service, or persistent catalogue.
 
 ## Development
 
-Load this repository folder as an unpacked extension. No build step is required. Run `node --test` with Node.js 22 or newer to test result discovery, PDF selection, expired-link recovery, batch downloads, and PDF comment pages with fixtures.
+Load this repository folder as an unpacked extension. No build step is required. Run `node --test` with Node.js 22 or newer to test result discovery, PDF selection, expired-link recovery, batch downloads, and appended question and feedback pages with fixtures.
 
 ## License
 

@@ -36,7 +36,14 @@ function* wrapText(text, measure) {
   }
 }
 
-export async function appendEvaluatorComments(source, comments, { marks = [], totalScore } = {}) {
+export async function appendEvaluatorComments(source, comments, options) {
+  const { bytes } = await appendReviewMaterials(source, { ...options, comments });
+  return bytes;
+}
+
+export async function appendReviewMaterials(source, {
+  comments = [], marks = [], totalScore, questions = [], loadImage
+} = {}) {
   const pdf = await PDFDocument.load(source, { updateMetadata: false });
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -54,7 +61,9 @@ export async function appendEvaluatorComments(source, comments, { marks = [], to
   let page;
   let y;
   let annexPage = 0;
-  const title = marks.length || totalScore ? 'Marks and evaluator comments' : 'Evaluator comments';
+  let title = marks.length || totalScore ? 'Marks and evaluator comments' : 'Evaluator comments';
+  const images = new Map();
+  let missingQuestionImages = 0;
 
   function startPage() {
     page = pdf.addPage(PageSizes.A4);
@@ -69,7 +78,7 @@ export async function appendEvaluatorComments(source, comments, { marks = [], to
       x: margin, y: 35, size: 9, font: regular, color: headingColor
     });
     y = height - margin - 60;
-    if (annexPage === 1 && totalScore) {
+    if (annexPage === 1 && totalScore && title !== 'Exam questions') {
       page.drawText(`Overall marks  ${totalScore}`, { x: margin, y, size: 13, font: bold, color: bodyColor });
       y -= 28;
     }
@@ -88,7 +97,7 @@ export async function appendEvaluatorComments(source, comments, { marks = [], to
     y -= 21;
   }
 
-  async function drawCommentLine(line) {
+  async function drawLine(line) {
     if (!line) return;
     if (canDrawText(line)) {
       page.drawText(line, { x: margin, y, size: bodySize, font: regular, color: bodyColor });
@@ -125,7 +134,7 @@ export async function appendEvaluatorComments(source, comments, { marks = [], to
           startPage();
           drawLabel(label, score, true);
         }
-        await drawCommentLine(line);
+        await drawLine(line);
         y -= lineHeight;
       }
       y -= 8;
@@ -133,5 +142,87 @@ export async function appendEvaluatorComments(source, comments, { marks = [], to
     y -= 9;
   }
 
-  return pdf.save({ updateFieldAppearances: false });
+  if (questions.length) {
+    title = 'Exam questions';
+    annexPage = 0;
+    startPage();
+
+    // Fetch each distinct image once while retaining the original prompt order.
+    for (const { blocks } of questions) {
+      for (const { image } of blocks) {
+        if (image && !images.has(image)) {
+          images.set(image, embedQuestionImage(pdf, image, loadImage).catch(() => undefined));
+        }
+      }
+    }
+
+    function imageDimensions(image) {
+      const scale = Math.min(1, contentWidth / image.width, (height - margin * 2 - 94) / image.height);
+      return image.scale(scale);
+    }
+
+    for (const { label, blocks } of questions) {
+      const firstImage = await images.get(blocks[0]?.image);
+      const firstHeight = firstImage ? imageDimensions(firstImage).height : lineHeight;
+      if (y < margin + 21 + firstHeight) startPage();
+      drawLabel(label);
+
+      for (const block of blocks) {
+        const image = await images.get(block.image);
+        if (image) {
+          const dimensions = imageDimensions(image);
+          if (y - dimensions.height < margin) {
+            startPage();
+            drawLabel(label, undefined, true);
+          }
+          page.drawImage(image, { x: margin, y: y - dimensions.height, ...dimensions });
+          y -= dimensions.height + 12;
+          continue;
+        }
+
+        let text = block.text;
+        if (text === undefined) {
+          missingQuestionImages++;
+          text = block.alt ? `[Image unavailable: ${block.alt}]` : '[Question image unavailable]';
+        }
+        for (const line of wrapText(text, lineWidth)) {
+          if (y < margin) {
+            startPage();
+            drawLabel(label, undefined, true);
+          }
+          await drawLine(line);
+          y -= lineHeight;
+        }
+        y -= 5;
+      }
+      y -= 13;
+    }
+  }
+
+  const bytes = await pdf.save({ updateFieldAppearances: false });
+  return { bytes, missingQuestionImages };
+}
+
+async function embedQuestionImage(pdf, src, loadImage) {
+  const blob = await loadImage(src);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return pdf.embedPng(bytes);
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return pdf.embedJpg(bytes);
+
+  // Let the browser decode formats such as WebP, GIF and SVG, then save a still image.
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1, 3000 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(image.naturalWidth * scale)),
+      Math.max(1, Math.round(image.naturalHeight * scale)));
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    return pdf.embedPng(await (await canvas.convertToBlob()).arrayBuffer());
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }

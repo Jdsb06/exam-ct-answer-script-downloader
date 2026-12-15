@@ -6,12 +6,12 @@ const failed = { status: 'failed' };
 const pdfPage = 'pdf-worker.html';
 let openingPdfPage;
 
-async function inspect(tabId, includeLinks = false, includeComments = false, openAnswerPanels = false) {
+async function inspect(tabId, includeLinks = false, includeComments = false, openAnswerPanels = false, includeQuestions = false) {
   try {
     const [injection] = await chrome.scripting.executeScript({
       target: { tabId },
       func: inspectPage,
-      args: [includeLinks, includeComments, openAnswerPanels]
+      args: [includeLinks, includeComments, openAnswerPanels, includeQuestions]
     });
     return injection?.result ?? null;
   } catch {
@@ -74,18 +74,24 @@ async function catalogue() {
   return { notice, entries: sorted, origin, windowId: active.windowId };
 }
 
-async function readFeedback(tabId, id, origin, expand = false) {
-  const page = await inspect(tabId, false, true, expand);
-  if (reviewLink(page?.url, origin)?.id !== id || !Array.isArray(page?.comments)) {
-    return { comments: [], marks: [], incompleteComments: true };
-  }
+async function readAttachments(tabId, id, origin, { includeComments, includeQuestions }, expand = false) {
+  const page = await inspect(tabId, false, includeComments, expand, includeQuestions);
+  const matchesReview = reviewLink(page?.url, origin)?.id === id;
+  const commentsReady = matchesReview && Array.isArray(page.comments);
+  const questionsReady = matchesReview && Array.isArray(page.questions);
   return {
-    comments: page.comments, marks: page.marks ?? [], totalScore: page.totalScore,
-    incompleteComments: page.closedAnswers > 0
+    comments: commentsReady ? page.comments : [],
+    marks: commentsReady ? page.marks ?? [] : [],
+    totalScore: commentsReady ? page.totalScore : undefined,
+    incompleteComments: includeComments && (!commentsReady || page.closedAnswers > 0),
+    questions: questionsReady ? page.questions : [],
+    incompleteQuestions: includeQuestions && (!questionsReady || page.incompleteQuestions)
   };
 }
 
-async function readReview(entry, origin, windowId, includeComments) {
+async function readReview(entry, origin, windowId, options) {
+  const { includeComments, includeQuestions } = options;
+  const includeAttachments = includeComments || includeQuestions;
   const withDetails = (hit, page) => ({
     ...hit, ...examDetails(page.heading), pageCount: page.pageCount
   });
@@ -96,9 +102,9 @@ async function readReview(entry, origin, windowId, includeComments) {
       const hit = scanSource(page, origin, entry.id);
       if (hit.status === 'ready') {
         const details = withDetails(hit, page);
-        if (!includeComments) return details;
-        openReview = { ...details, ...await readFeedback(entry.tabId, entry.id, origin) };
-        if (!openReview.incompleteComments) return openReview;
+        if (!includeAttachments) return details;
+        openReview = { ...details, ...await readAttachments(entry.tabId, entry.id, origin, options) };
+        if (!openReview.incompleteComments && !openReview.incompleteQuestions) return openReview;
       }
     }
   }
@@ -120,19 +126,26 @@ async function readReview(entry, origin, windowId, includeComments) {
           final = scanSource(page, origin, entry.id);
           if (final.status === 'ready') {
             const details = withDetails(final, page);
-            if (!includeComments) return details;
-            // Expand lazy panels in the scratch tab only. Keep scan detection independent of feedback.
-            let feedback = await readFeedback(scratch.id, entry.id, origin, true);
-            if (!feedback.incompleteComments && !feedback.comments.length) {
+            if (!includeAttachments) return details;
+            // Expand panels in the scratch tab so the user's review stays where they left it.
+            const attachments = await readAttachments(scratch.id, entry.id, origin, options, true);
+            if (includeComments && !attachments.incompleteComments && !attachments.comments.length) {
               await pause(1_200);
-              feedback = await readFeedback(scratch.id, entry.id, origin, true);
+              const feedback = await readAttachments(scratch.id, entry.id, origin, { includeComments }, true);
+              attachments.comments = feedback.comments;
+              attachments.marks = feedback.marks.length ? feedback.marks : attachments.marks;
+              attachments.totalScore = feedback.totalScore ?? attachments.totalScore;
+              attachments.incompleteComments = feedback.incompleteComments;
             }
-            const comments = new Map([...feedback.comments, ...(openReview?.comments ?? [])]
+            const comments = new Map([...attachments.comments, ...(openReview?.comments ?? [])]
               .map(comment => [JSON.stringify([comment.label, comment.text]), comment]));
-            const marks = new Map([...(openReview?.marks ?? []), ...feedback.marks].map(mark => [mark.label, mark]));
+            const marks = new Map([...(openReview?.marks ?? []), ...attachments.marks].map(mark => [mark.label, mark]));
+            const useOpenQuestions = attachments.incompleteQuestions
+              && openReview?.questions.length > attachments.questions.length;
             return {
-              ...details, ...feedback, comments: [...comments.values()], marks: [...marks.values()],
-              totalScore: feedback.totalScore ?? openReview?.totalScore
+              ...details, ...attachments, comments: [...comments.values()], marks: [...marks.values()],
+              totalScore: attachments.totalScore ?? openReview?.totalScore,
+              questions: useOpenQuestions ? openReview.questions : attachments.questions
             };
           }
           if (final.status === 'ambiguous') return openReview ?? withDetails(final, page);
@@ -165,16 +178,15 @@ async function openPdfPage() {
     await chrome.offscreen.createDocument({
       url: pdfPage,
       reasons: ['BLOBS'],
-      justification: 'Create a temporary PDF download with marks and evaluator comments appended.'
+      justification: 'Create a temporary PDF download with questions and evaluator feedback.'
     });
   }
 }
 
-async function createCommentedPdf(data) {
+async function createReviewPdf(data) {
   openingPdfPage ??= openPdfPage().finally(() => { openingPdfPage = undefined; });
   await openingPdfPage;
-  const reply = await chrome.runtime.sendMessage({ target: pdfPage, action: 'appendComments', ...data });
-  return reply?.url;
+  return chrome.runtime.sendMessage({ target: pdfPage, action: 'appendReview', ...data });
 }
 
 function releasePdf(url) {
@@ -200,7 +212,8 @@ function downloadPdf(url, result, feedback) {
   });
 }
 
-async function processBatch(action, selectedIds, includeComments) {
+async function processBatch(action, selectedIds, options) {
+  const { includeComments, includeQuestions } = options;
   const { entries, origin, windowId } = await catalogue();
   const selected = new Set(Array.isArray(selectedIds) ? selectedIds : []);
   const queue = entries.filter(entry => selected.has(entry.id));
@@ -208,26 +221,41 @@ async function processBatch(action, selectedIds, includeComments) {
 
   async function run() {
     for (let entry = queue.shift(); entry; entry = queue.shift()) {
-      const { status, url, course, title, pageCount, comments, marks, totalScore, incompleteComments } = await readReview(entry, origin, windowId, includeComments);
+      const details = await readReview(entry, origin, windowId, options);
+      const { status, url, course, title, pageCount, comments = [], marks = [], totalScore,
+        questions = [], incompleteComments, incompleteQuestions } = details;
       const result = { id: entry.id, status, course: course || entry.course, title: title || entry.title, pageCount };
       if (action === 'download' && status === 'ready') {
         if (includeComments) {
           result.commentCount = 0;
           if (incompleteComments) result.commentIssue = 'incomplete';
-          const withComments = Boolean(comments?.length);
-          const withMarks = Boolean(marks?.length || totalScore);
-          if (withComments || withMarks) {
-            let mergedUrl;
-            try {
-              mergedUrl = await createCommentedPdf({ url, origin, comments, marks, totalScore });
-              if (!mergedUrl) throw new Error('Could not create PDF with feedback');
-              result.downloadId = await downloadPdf(mergedUrl, result, { withComments, withMarks });
-              result.commentCount = comments?.length ?? 0;
+        }
+        if (includeQuestions) {
+          result.questionCount = 0;
+          if (incompleteQuestions) result.questionIssue = 'incomplete';
+        }
+        const withComments = Boolean(comments.length);
+        const withMarks = Boolean(marks.length || totalScore);
+        const withQuestions = Boolean(questions.length);
+        if (withComments || withMarks || withQuestions) {
+          let mergedUrl;
+          try {
+            const merged = await createReviewPdf({ url, origin, comments, marks, totalScore, questions });
+            mergedUrl = merged?.url;
+            if (!mergedUrl) throw new Error('Could not create PDF with review materials');
+            result.downloadId = await downloadPdf(mergedUrl, result, { withComments, withMarks, withQuestions });
+            if (includeComments) {
+              result.commentCount = comments.length;
               result.marksIncluded = withMarks;
-            } catch {
-              if (mergedUrl) await releasePdf(mergedUrl);
-              result.commentIssue = 'appendFailed';
             }
+            if (includeQuestions) {
+              result.questionCount = questions.length;
+              result.missingQuestionImages = merged.missingQuestionImages;
+            }
+          } catch {
+            if (mergedUrl) await releasePdf(mergedUrl);
+            if (includeComments && (withComments || withMarks)) result.commentIssue = 'appendFailed';
+            if (withQuestions) result.questionIssue = 'appendFailed';
           }
         }
         try {
@@ -256,7 +284,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       entries: entries.map(({ id, current, course, title, pageCount, status }) => ({ id, current, course, title, pageCount, status }))
     }));
   } else if (message?.action === 'check' || message?.action === 'download') {
-    task = processBatch(message.action, message.ids, message.action === 'download' && message.includeComments === true);
+    task = processBatch(message.action, message.ids, {
+      includeComments: message.action === 'download' && message.includeComments === true,
+      includeQuestions: message.action === 'download' && message.includeQuestions === true
+    });
   } else {
     return false;
   }

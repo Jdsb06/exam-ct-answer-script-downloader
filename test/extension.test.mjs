@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { examDetails, pdfFilename, portalOrigin, reviewLink, scanSource } from '../core.mjs';
-import { appendEvaluatorComments } from '../comments-pdf.mjs';
-import { PDFDocument } from '../vendor/pdf-lib.mjs';
+import { appendEvaluatorComments, appendReviewMaterials } from '../comments-pdf.mjs';
+import { PDFDocument, PDFName } from '../vendor/pdf-lib.mjs';
 
 const origin = 'https://campus-exams.codetantra.com';
 const review = id => `${origin}/secure/tests/mr.jsp?tsi=${id}`;
@@ -108,14 +108,24 @@ test('checks a result list and downloads only the selected papers, refreshing st
       getContexts: async () => offscreen ? [{}] : [],
       sendMessage: async message => {
         messages.push(message);
-        return failMerge ? {} : { url: 'blob:chrome-extension://fixture/commented' };
+        return failMerge ? {} : {
+          url: 'blob:chrome-extension://fixture/commented',
+          missingQuestionImages: message.questions?.length ? 1 : 0
+        };
       }
     },
     offscreen: { createDocument: async () => { offscreen = true; } },
     scripting: {
       executeScript: async ({ target, args }) => {
         inspections.push({ tabId: target.tabId, args });
-        const page = pages.get(target.tabId);
+        const source = pages.get(target.tabId);
+        const page = source && { ...source };
+        if (page && !args[1]) {
+          delete page.comments;
+          delete page.marks;
+          delete page.totalScore;
+        }
+        if (page && !args[3]) delete page.questions;
         if (args[1] && failFeedbackInspection) throw new Error('The comments could not be read');
         if (args[2]) {
           assert.notEqual(target.tabId, 2, 'Only the temporary tab should open collapsed answers');
@@ -230,6 +240,16 @@ test('checks a result list and downloads only the selected papers, refreshing st
     assert.equal(messages.at(-1).action, 'release');
     rejectBlobDownload = false;
 
+    const questions = [{ label: 'Question 1(b)', blocks: [{ text: 'Use the figure.' }, { image: 'https://example.test/figure.png' }] }];
+    pages.set(2, { ...reviewWithPanels, questions, incompleteQuestions: false });
+    const questionDownload = await send({ action: 'download', ids: ['101'], includeQuestions: true });
+    assert.equal(questionDownload.results[0].questionCount, 1);
+    assert.equal(questionDownload.results[0].missingQuestionImages, 1);
+    assert.ok(!('questions' in questionDownload.results[0]));
+    assert.deepEqual(messages.at(-1).questions, questions);
+    assert.deepEqual(messages.at(-1).comments, []);
+    assert.match(downloads.at(-1).filename, /With Questions\.pdf$/);
+
     failFeedbackInspection = true;
     const unread = await send({ action: 'download', ids: ['101'], includeComments: true });
     assert.equal(unread.results[0].status, 'queued');
@@ -259,4 +279,32 @@ test('appends pages after the original pages and paginates long comments', async
   const long = [{ label: 'Question 4(a)(ii)', text: 'Show your calculation.\n'.repeat(100) }];
   const paginated = await PDFDocument.load(await appendEvaluatorComments(bytes, long));
   assert.ok(paginated.getPageCount() > 3);
+});
+
+test('appends questions and available images after the scan and feedback, and counts failed images', async () => {
+  const original = await PDFDocument.create();
+  original.addPage([400, 500]).drawText('Original scan');
+  const pixels = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=', 'base64'
+  );
+  const files = [];
+  const { bytes, missingQuestionImages } = await appendReviewMaterials(await original.save(), {
+    comments: [{ label: 'Question 1', text: 'Good work.' }],
+    questions: [
+      { label: 'Question 1', blocks: [{ text: 'Identify the symbol.' }, { image: 'diagram.png' }] },
+      { label: 'Question 1(a)', blocks: [{ image: 'missing.png', alt: 'An example' }, { text: 'Explain your answer.' }] }
+    ],
+    loadImage: async name => {
+      files.push(name);
+      if (name === 'missing.png') throw new Error('Image missing');
+      return new Blob([pixels], { type: 'image/png' });
+    }
+  });
+  const pages = (await PDFDocument.load(bytes)).getPages();
+  assert.equal(missingQuestionImages, 1);
+  assert.deepEqual(files, ['diagram.png', 'missing.png']);
+  assert.equal(pages.length, 3);
+  assert.deepEqual(pages[0].getSize(), { width: 400, height: 500 });
+  assert.equal(pages[1].node.Resources().lookup(PDFName.of('XObject')).keys().length, 0);
+  assert.equal(pages[2].node.Resources().lookup(PDFName.of('XObject')).keys().length, 1);
 });

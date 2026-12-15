@@ -1,5 +1,5 @@
 // Chrome executes this function by value in the tab's isolated world.
-export async function inspectPage(includeLinks, includeComments, openAnswerPanels = false) {
+export async function inspectPage(includeLinks, includeComments, openAnswerPanels = false, includeQuestions = false) {
   const visible = node => Boolean(node?.getClientRects().length)
     && getComputedStyle(node).visibility === 'visible';
   const clean = text => (text ?? '').replace(/\s+/g, ' ').trim();
@@ -85,9 +85,10 @@ export async function inspectPage(includeLinks, includeComments, openAnswerPanel
     return section ? `Section Q${section} / ${location}` : location;
   }
 
-  function reviewAnswers() {
+  function reviewAnswers(includeParts = false) {
+    const states = includeParts ? /^(?:view|hide) (?:answer|parts)$/ : /^(?:view|hide) answer$/;
     const controls = [...document.querySelectorAll(answerControl)].filter(control =>
-      /^(?:view|hide) answer$/.test(answerState(control)) && visible(control) && !viewer?.contains(control));
+      states.test(answerState(control)) && visible(control) && !viewer?.contains(control));
     const containsOtherAnswer = (node, control) => controls.some(other => other !== control && node?.contains(other));
     const answers = [];
     for (const control of controls) {
@@ -173,6 +174,99 @@ export async function inspectPage(includeLinks, includeComments, openAnswerPanel
     } finally {
       observer.disconnect();
     }
+  }
+
+  function questionPanels() {
+    return reviewAnswers(true).filter(({ control, releasedPanel }) =>
+      releasedPanel && results.contains(control) && canOpen(control));
+  }
+
+  const closedQuestionPanel = ({ control, releasedPanel }) =>
+    answerState(control).startsWith('view ') || releasedPanel.matches('.collapsing') || !visible(releasedPanel);
+
+  async function expandQuestions() {
+    const clicked = new Set();
+    const deadline = Date.now() + 6_000;
+    do {
+      const closed = questionPanels().filter(closedQuestionPanel);
+      if (!closed.length) return;
+      for (const { control } of closed) {
+        if (!clicked.has(control) && !control.closest('.collapsing') && answerState(control).startsWith('view ')) {
+          clicked.add(control);
+          control.click();
+        }
+      }
+      // Opening a parent question can reveal more controls for its parts.
+      await new Promise(resolve => setTimeout(resolve, 150));
+    } while (Date.now() < deadline);
+  }
+
+  async function readQuestions(panels) {
+    const questions = [];
+    for (const panel of panels) {
+      if (closedQuestionPanel(panel)) continue;
+      const { question, section, releasedPanel } = panel;
+      const prompts = releasedPanel.querySelectorAll(':scope > .card-body > .questionText');
+      const blocks = [];
+      let text = '';
+      const flush = () => {
+        const value = text.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim();
+        if (value) blocks.push({ text: value });
+        text = '';
+      };
+
+      // Keep inline images in reading order with the text on either side of them.
+      async function read(node) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          text += node.textContent.replace(/\s+/g, ' ');
+          return;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE || !visible(node)
+          || node.matches('script, style, noscript, template, [aria-hidden="true"]')) return;
+        if (node.matches('img, svg')) {
+          flush();
+          const alt = clean(node.getAttribute('alt') || node.getAttribute('aria-label'));
+          let src = node.currentSrc || node.src || '';
+          try {
+            if (node.matches('svg')) {
+              const xml = new XMLSerializer().serializeToString(node);
+              src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
+            } else if (src.startsWith('blob:') && new URL(src).origin === location.origin) {
+              // A blob in a temporary review tab expires as soon as the tab closes.
+              const response = await fetch(src, { signal: AbortSignal.timeout(3_000) });
+              const image = await response.blob();
+              src = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = () => reject(reader.error);
+                reader.readAsDataURL(image);
+              });
+            }
+          } catch {
+            src = '';
+          }
+          blocks.push({ image: src, alt });
+          return;
+        }
+        const block = node.matches('address, article, blockquote, br, div, h1, h2, h3, h4, h5, h6, li, p, pre, section, tr');
+        if (block && text && !text.endsWith('\n')) text += '\n';
+        if (node.matches('li')) {
+          const list = node.parentElement;
+          text += list?.matches('ol') ? `${[...list.children].indexOf(node) + 1}. ` : '• ';
+        }
+        for (const child of node.childNodes) await read(child);
+        if (node.matches('td, th')) text += ' | ';
+        if (block && text && !text.endsWith('\n')) text += '\n';
+      }
+
+      for (const prompt of prompts) {
+        // The editor itself can use display: contents on some portal layouts.
+        for (const child of prompt.childNodes) await read(child);
+        flush();
+      }
+      if (blocks.length) questions.push({ label: feedbackLabel(question, '', section), blocks });
+    }
+    return questions;
   }
 
   function readComments(answers) {
@@ -342,6 +436,16 @@ export async function inspectPage(includeLinks, includeComments, openAnswerPanel
     return comments;
   }
 
+  let questionDetails;
+  if (includeQuestions && heading && !login && location.pathname === '/secure/tests/mr.jsp') {
+    if (openAnswerPanels) await expandQuestions();
+    const panels = questionPanels();
+    questionDetails = {
+      questions: await readQuestions(panels),
+      incompleteQuestions: panels.some(closedQuestionPanel)
+    };
+  }
+
   let feedback;
   if (includeComments && heading && !login) {
     let answers = reviewAnswers();
@@ -369,6 +473,7 @@ export async function inspectPage(includeLinks, includeComments, openAnswerPanel
     viewerPdfs,
     loadedPdfs,
     links,
-    ...feedback
+    ...feedback,
+    ...questionDetails
   };
 }

@@ -7,6 +7,7 @@ const refresh = document.querySelector('#refresh');
 const check = document.querySelector('#check');
 const download = document.querySelector('#download');
 const comments = document.querySelector('#comments');
+const questions = document.querySelector('#questions');
 
 const labels = {
   listed: 'Result listed',
@@ -38,6 +39,7 @@ function updateControls() {
   check.disabled = busy || selected.size === 0;
   download.disabled = busy || selected.size === 0;
   comments.disabled = busy;
+  questions.disabled = busy;
   count.textContent = `${selected.size} of ${entries.length} selected`;
   for (const entry of entries) {
     const input = rows.get(entry.id)?.input;
@@ -59,11 +61,26 @@ function updateRow(entry) {
   let commentIssue;
   if (entry.commentCount !== undefined && downloaded) {
     commentStatus = entry.commentCount ? `${entry.commentCount} ${entry.commentCount === 1 ? 'comment' : 'comments'} appended`
-      : entry.commentIssue ? (entry.marksIncluded ? '' : 'Original PDF') : 'No evaluator comments found';
+      : entry.commentIssue ? (entry.marksIncluded || entry.questionCount ? '' : 'Original PDF') : 'No evaluator comments found';
     if (entry.commentIssue === 'incomplete') commentIssue = 'Some answers could not be read';
     if (entry.commentIssue === 'appendFailed') commentIssue = 'Could not append marks or comments';
   }
-  row.meta.textContent = [id, pages, labels[entry.status], marksStatus, commentStatus, commentIssue].filter(Boolean).join(' · ');
+  let questionStatus;
+  let questionIssue;
+  let imageIssue;
+  if (entry.questionCount !== undefined && downloaded) {
+    questionStatus = entry.questionCount
+      ? `${entry.questionCount} ${entry.questionCount === 1 ? 'question' : 'questions'} appended`
+      : entry.questionIssue ? '' : 'No released questions found';
+    if (entry.questionIssue === 'incomplete') questionIssue = 'Some questions could not be read';
+    if (entry.questionIssue === 'appendFailed') questionIssue = 'Could not append questions';
+    if (entry.missingQuestionImages) {
+      const count = entry.missingQuestionImages;
+      imageIssue = `${count} question ${count === 1 ? 'image unavailable' : 'images unavailable'}`;
+    }
+  }
+  row.meta.textContent = [id, pages, labels[entry.status], marksStatus, commentStatus, commentIssue,
+    questionStatus, questionIssue, imageIssue].filter(Boolean).join(' · ');
 }
 
 function render() {
@@ -131,7 +148,9 @@ async function run(action) {
   updateControls();
   statusText.textContent = action === 'download' ? 'Preparing selected downloads…' : 'Checking the selected results…';
   try {
-    const response = await chrome.runtime.sendMessage({ action, ids: [...selected], includeComments: comments.checked });
+    const response = await chrome.runtime.sendMessage({
+      action, ids: [...selected], includeComments: comments.checked, includeQuestions: questions.checked
+    });
     if (response.error) throw new Error(response.error);
 
     const byId = new Map(response.results.map(result => [result.id, result]));
@@ -146,6 +165,9 @@ async function run(action) {
       entry.commentCount = result.commentCount;
       entry.marksIncluded = result.marksIncluded;
       entry.commentIssue = result.commentIssue;
+      entry.questionCount = result.questionCount;
+      entry.questionIssue = result.questionIssue;
+      entry.missingQuestionImages = result.missingQuestionImages;
       if (result.status === 'queued') selected.delete(entry.id);
       updateRow(entry);
     }
@@ -155,7 +177,7 @@ async function run(action) {
     const summary = action === 'download'
       ? `${success} ${success === 1 ? 'download' : 'downloads'} started`
       : `${success} ${success === 1 ? 'PDF' : 'PDFs'} available`;
-    statusText.textContent = failed || response.results.some(result => result.commentIssue)
+    statusText.textContent = failed || response.results.some(result => result.commentIssue || result.questionIssue || result.missingQuestionImages)
       ? `${summary}. See the paper list for details.` : `${summary}.`;
 
     await Promise.all(entries.filter(entry => entry.status === 'queued').map(async entry => {
